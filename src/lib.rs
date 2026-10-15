@@ -1,41 +1,75 @@
 //! # mrk-style
 //!
-//! CSS selector matching, specificity, and the cascade for [`mrk`] markup.
+//! CSS for the `mrk` family: selector matching, the cascade, one
+//! computed style, and the unit profiles that make it medium-agnostic.
 //!
 //! [`mrk-css`](mrk_css) parses and authors stylesheets, but deliberately
 //! does not match selectors or resolve the cascade. `mrk-style` is the
-//! shared layer that turns a [`StyleSheet`](mrk_css::css::StyleSheet)
-//! plus an [`Element`](mrk::Element) tree into an ordered list of
-//! [`Declaration`](mrk_css::css::Declaration)s, ready to be folded into a
-//! renderer's own computed style.
+//! shared layer that does both, and then goes one step further: it owns
+//! the [`ComputedStyle`] every renderer folds into pixels, cells, or
+//! page operations, and the [`compute_style`] driver that produces it.
 //!
-//! It is backend-agnostic. A PDF renderer ([mrk-pdf]), a terminal
-//! renderer, or anything else keeps its own `ComputedStyle` type and its
-//! own unit conversions, while sharing one implementation of matching,
-//! specificity, and cascade ordering:
+//! The medium enters through a [`StyleProfile`] — its unit system
+//! (points on a page, CSS pixels on a screen), the initial values it
+//! starts from, and its user-agent defaults. One cascade, one property
+//! set, many outputs:
 //!
 //! ```
-//! use mrk::{attr, el};
+//! use mrk::el;
 //! use mrk_css::css::parse::parse_stylesheet;
-//! use mrk_style::{ElemCtx, matched_declarations};
 //!
-//! let sheet = parse_stylesheet("p { color: red; } p.note { margin: 1em; }");
-//! let body = el("p").push_attr(attr("class").value("note"));
-//! let decls = matched_declarations(&body, &sheet, &ElemCtx::default());
-//! // Sorted lowest→highest cascade weight; the last write wins.
-//! assert_eq!(decls.len(), 2);
+//! // A terminal-like profile: CSS pixels, no medium-specific defaults.
+//! use mrk_style::{ComputedStyle, ElemCtx, StyleProfile, UnitScale, compute_style};
+//!
+//! const PROFILE: StyleProfile = StyleProfile {
+//!     scale: UnitScale::PX,
+//!     vh_factor: None,
+//!     ex_units: true,
+//!     initial: |style| {
+//!         // A terminal underlines its links from the start.
+//!         style.underline = true;
+//!     },
+//!     ua_defaults: |name, style| {
+//!         if matches!(name, "div" | "p") {
+//!             style.display = mrk_style::Display::Block;
+//!         }
+//!     },
+//! };
+//!
+//! let sheet = parse_stylesheet("p { font-size: 20px; color: red; }");
+//! let node = el("p");
+//! let style = compute_style(&node, &sheet, None, &ElemCtx::default(), &PROFILE);
+//! assert_eq!(style.font_size, 20.0);
+//! assert_eq!(style.display, mrk_style::Display::Block); // ua default
+//! assert_eq!(style.color, Some(mrk_style::Rgb8::new(255, 0, 0)));
 //! ```
+//!
+//! [`matched_declarations`] stays available on its own for the rare
+//! caller that wants the ordered declaration list instead — a printer
+//! inspecting `@page` rules, or a preprocessor walking the cascade.
 
 #![deny(missing_docs)]
 
 mod cascade;
 mod color;
+mod computed;
 mod media;
+mod profile;
+mod properties;
 mod selector;
 mod values;
 
 pub use cascade::{matched_declarations, matched_pseudo_declarations};
 pub use color::{Rgb8, color_from_value};
+pub use computed::{
+    ComputedStyle, ContentPart, apply_declaration, compute_from_decls, compute_pseudo_style,
+    compute_style, parse_content,
+};
+pub use profile::{LenCtx, StyleProfile, UnitScale, expand_edges, resolve_length};
+pub use properties::{
+    AlignItems, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle, JustifyContent,
+    ObjectFit, TextAlign, TextTransform, WhiteSpace,
+};
 pub use selector::{
     ElemCtx, Specificity, attr, selector_matches, selector_matches_pseudo, specificity,
 };

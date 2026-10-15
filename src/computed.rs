@@ -1,0 +1,929 @@
+//! The shared computed style: one property set, one cascade driver.
+//!
+//! [`ComputedStyle`] holds every property the supported CSS subset can
+//! set, in the units of the [`StyleProfile`] it was computed with. The
+//! medium decides what a property *means* when it draws — a terminal
+//! collapses every border style to a box, a page honours only `solid` —
+//! but both read `display: flex` from the same declaration, resolve
+//! `1em` the same way, and apply the cascade in the same order.
+
+use mrk::Element;
+use mrk_css::css::{Declaration, StyleSheet, Value};
+
+use crate::color::{Rgb8, color_from_value};
+use crate::profile::{LenCtx, StyleProfile, expand_edges, resolve_length};
+use crate::properties::{
+    AlignItems, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle, JustifyContent,
+    ObjectFit, TextAlign, TextTransform, WhiteSpace,
+};
+use crate::selector::ElemCtx;
+use crate::values::{Edges, first_family, keyword};
+
+/// The resolved style of one element.
+///
+/// Every length is in the [`StyleProfile`]'s units — points on a page,
+/// CSS pixels on a screen. Every property the supported subset can set
+/// appears here whether or not the medium reads it: a terminal ignores
+/// `widows`, a page ignores `white_space`, and the property bag is one
+/// so that the cascade is one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComputedStyle {
+    /// Layout role.
+    pub display: Display,
+    /// First chosen family from a `font-family` list.
+    pub font_family: String,
+    /// Font size; the base for `em` and percentage `font-size`.
+    pub font_size: f32,
+    /// Weight and slant of the font face.
+    pub font_style: FontStyle,
+    /// Horizontal text alignment.
+    pub text_align: TextAlign,
+    /// Extra space added after each character (0 = normal).
+    pub letter_spacing: f32,
+    /// Case transformation of the element's text.
+    pub text_transform: TextTransform,
+    /// Foreground colour, or `None` for the medium's own default.
+    pub color: Option<Rgb8>,
+    /// Background colour, or `None` for transparent.
+    pub background: Option<Rgb8>,
+    /// Whether underlines are drawn.
+    pub underline: bool,
+    /// Whether text is drawn faint.
+    pub dim: bool,
+    /// White-space handling.
+    pub white_space: WhiteSpace,
+    /// Outer margin.
+    pub margin: Edges,
+    /// Which margins are `auto` (only left/right have layout effect).
+    pub margin_auto: (bool, bool),
+    /// Inner padding.
+    pub padding: Edges,
+    /// Border widths.
+    pub border_width: Edges,
+    /// Border colour, or `None` for the medium's default.
+    pub border_color: Option<Rgb8>,
+    /// Border line style.
+    pub border_style: BorderStyle,
+    /// Corner radius of the border box.
+    pub border_radius: Dimension,
+    /// Preferred width.
+    pub width: Dimension,
+    /// Preferred height.
+    pub height: Dimension,
+    /// Minimum width.
+    pub min_width: Dimension,
+    /// Maximum width.
+    pub max_width: Dimension,
+    /// Minimum height.
+    pub min_height: Dimension,
+    /// Maximum height.
+    pub max_height: Dimension,
+    /// Flex main-axis direction.
+    pub flex_direction: FlexDirection,
+    /// Whether flex items wrap onto multiple lines.
+    pub flex_wrap: bool,
+    /// Flex main-axis distribution.
+    pub justify_content: JustifyContent,
+    /// Flex cross-axis alignment.
+    pub align_items: AlignItems,
+    /// Flex grow factor.
+    pub flex_grow: f32,
+    /// Gap between flex items.
+    pub gap: f32,
+    /// Forced break before this box (page media).
+    pub break_before: Break,
+    /// Forced break after this box (page media).
+    pub break_after: Break,
+    /// Whether this box avoids breaking inside (page media).
+    pub break_inside_avoid: bool,
+    /// Line height as a multiplier over the font size.
+    pub line_height: Option<f32>,
+    /// Resolved `content` value (page-margin boxes).
+    pub content: Vec<ContentPart>,
+    /// How a replaced element is fitted into its box.
+    pub object_fit: ObjectFit,
+    /// Named page this box is laid out on (page media).
+    pub page: Option<String>,
+    /// Minimum lines kept together after a break (page media).
+    pub orphans: usize,
+    /// Minimum lines kept together before a break (page media).
+    pub widows: usize,
+}
+
+impl ComputedStyle {
+    /// The shared CSS initial values, followed by the medium's own
+    /// initial values ([`StyleProfile::initial`]).
+    ///
+    /// The font size starts at the profile's root size — 12pt on a page
+    /// is the same physical size as 16px on a screen — so `rem` and a
+    /// percentage `font-size` at the root agree with it.
+    pub fn initial(profile: &StyleProfile) -> Self {
+        let mut style = ComputedStyle {
+            display: Display::Inline,
+            font_family: "Helvetica".to_string(),
+            font_size: profile.scale.root_font_size,
+            font_style: FontStyle::Normal,
+            text_align: TextAlign::Left,
+            letter_spacing: 0.0,
+            text_transform: TextTransform::None,
+            color: None,
+            background: None,
+            underline: false,
+            dim: false,
+            white_space: WhiteSpace::Normal,
+            margin: Edges::default(),
+            margin_auto: (false, false),
+            padding: Edges::default(),
+            border_width: Edges::default(),
+            border_color: None,
+            border_style: BorderStyle::None,
+            border_radius: Dimension::Length(0.0),
+            width: Dimension::Auto,
+            height: Dimension::Auto,
+            min_width: Dimension::Auto,
+            max_width: Dimension::Auto,
+            min_height: Dimension::Auto,
+            max_height: Dimension::Auto,
+            flex_direction: FlexDirection::Row,
+            flex_wrap: false,
+            justify_content: JustifyContent::Start,
+            align_items: AlignItems::Stretch,
+            flex_grow: 0.0,
+            gap: 0.0,
+            break_before: Break::Auto,
+            break_after: Break::Auto,
+            break_inside_avoid: false,
+            line_height: None,
+            content: Vec::new(),
+            object_fit: ObjectFit::Fill,
+            page: None,
+            orphans: 2,
+            widows: 2,
+        };
+
+        (profile.initial)(&mut style);
+        style
+    }
+
+    /// Copy the inherited properties from the parent, before the
+    /// element's own declarations are applied.
+    ///
+    /// Text properties inherit in CSS; the cell-grid attributes
+    /// (`dim`, `underline`, `white_space`) ride along with them, so a
+    /// link inside a header keeps the header's size and the header's
+    /// colour.
+    pub fn inherit_from(&mut self, parent: &ComputedStyle) {
+        self.font_family = parent.font_family.clone();
+        self.font_size = parent.font_size;
+        self.font_style = parent.font_style;
+        self.text_align = parent.text_align;
+        self.letter_spacing = parent.letter_spacing;
+        self.text_transform = parent.text_transform;
+        self.color = parent.color;
+        self.line_height = parent.line_height;
+        self.widows = parent.widows;
+        self.orphans = parent.orphans;
+        self.dim = parent.dim;
+        self.underline = parent.underline;
+        self.white_space = parent.white_space;
+    }
+}
+
+/// Compute one element's style: the medium's initial values, then
+/// inheritance, then the medium's user-agent defaults, then the matched
+/// declarations in cascade order (the last write wins).
+pub fn compute_style(
+    el: &Element,
+    sheet: &StyleSheet,
+    parent: Option<&ComputedStyle>,
+    ctx: &ElemCtx,
+    profile: &StyleProfile,
+) -> ComputedStyle {
+    let mut style = ComputedStyle::initial(profile);
+
+    if let Some(p) = parent {
+        style.inherit_from(p);
+    }
+
+    (profile.ua_defaults)(el.name.as_ref(), &mut style);
+
+    let viewport_width = profile.scale.units(ctx.viewport_width_px);
+
+    for decl in crate::matched_declarations(el, sheet, ctx) {
+        apply_declaration(&mut style, decl, parent, viewport_width, profile);
+    }
+
+    style
+}
+
+/// Compute the style of a pseudo-element (`::before` / `::after`),
+/// which carries only its `content` and the box properties that content
+/// is styled with. `None` when the element has no such pseudo-element.
+pub fn compute_pseudo_style(
+    el: &Element,
+    sheet: &StyleSheet,
+    parent: Option<&ComputedStyle>,
+    ctx: &ElemCtx,
+    which: &str,
+    profile: &StyleProfile,
+) -> Option<ComputedStyle> {
+    let decls = crate::matched_pseudo_declarations(el, sheet, ctx, which);
+
+    if decls.is_empty() {
+        return None;
+    }
+
+    let mut style = ComputedStyle::initial(profile);
+
+    if let Some(p) = parent {
+        style.inherit_from(p);
+    }
+
+    let viewport_width = profile.scale.units(ctx.viewport_width_px);
+
+    for decl in decls {
+        apply_declaration(&mut style, decl, parent, viewport_width, profile);
+    }
+
+    if style.content.is_empty() {
+        return None;
+    }
+
+    Some(style)
+}
+
+/// Compute a style from a raw declaration list (used where there is no
+/// element to cascade against — `@page` margin boxes).
+pub fn compute_from_decls(decls: &[Declaration], profile: &StyleProfile) -> ComputedStyle {
+    let mut style = ComputedStyle::initial(profile);
+
+    for d in decls {
+        apply_declaration(&mut style, d, None, 0.0, profile);
+    }
+
+    style
+}
+
+/// Apply one declaration: resolve its value against the element's font
+/// size, the parent's font size, and the viewport, then write the
+/// property it names. Unknown properties and invalid values are
+/// ignored, per CSS.
+pub fn apply_declaration(
+    style: &mut ComputedStyle,
+    decl: &Declaration,
+    parent: Option<&ComputedStyle>,
+    viewport_width: f32,
+    profile: &StyleProfile,
+) {
+    let name = decl.name.as_ref();
+    let value = &decl.value;
+
+    // Resolving against the element's own font size at declaration
+    // time: only `font-size` changes it, and it resolves against the
+    // size the element started with.
+    let lctx = LenCtx::new(profile, style.font_size, parent, viewport_width);
+    let lp = |v: &Value| resolve_length(v, &lctx);
+    let dim = |v: &Value| match keyword(v).as_deref() {
+        Some("auto") => Dimension::Auto,
+        _ => match v {
+            Value::Percentage(p) => Dimension::Percent(p.value() / 100.0),
+            _ => lp(v).map(Dimension::Length).unwrap_or(Dimension::Auto),
+        },
+    };
+
+    match name {
+        "display" => {
+            if let Some(kw) = keyword(value) {
+                style.display = match kw.as_str() {
+                    "block" | "inline-block" | "flow-root" => Display::Block,
+                    "inline" => Display::Inline,
+                    "flex" | "inline-flex" => Display::Flex,
+                    "none" => Display::None,
+                    _ => return,
+                };
+            }
+        }
+        "font-family" => {
+            if let Some(family) = first_family(value) {
+                style.font_family = family;
+            }
+        }
+        "font-size" => {
+            if let Some(sz) = lp(value) {
+                style.font_size = sz.max(0.0);
+            }
+        }
+        "font-weight" => {
+            let bold = match keyword(value) {
+                Some(kw) => match kw.as_str() {
+                    "bold" | "bolder" => true,
+                    "normal" | "lighter" => false,
+                    // Numeric keywords (`600` … `900`) as well as
+                    // numeric values decide the same way.
+                    _ => match kw.parse::<u32>() {
+                        Ok(n) => n >= 600,
+                        Err(_) => return,
+                    },
+                },
+                None => match value {
+                    Value::Integer(i) => i.value() >= 600,
+                    Value::Number(n) => n.value() >= 600.0,
+                    _ => return,
+                },
+            };
+
+            // Weight changes only the bold axis; a slanted face stays slanted.
+            style.font_style = style.font_style.with_bold(bold);
+        }
+        "font-style" => {
+            if let Some(kw) = keyword(value) {
+                let italic = kw == "italic" || kw == "oblique";
+                style.font_style = style.font_style.with_italic(italic);
+            }
+        }
+        "text-align" => match keyword(value).as_deref() {
+            Some("left") | Some("start") => style.text_align = TextAlign::Left,
+            Some("center") => style.text_align = TextAlign::Center,
+            Some("right") | Some("end") => style.text_align = TextAlign::Right,
+            _ => {}
+        },
+        "letter-spacing" => match keyword(value).as_deref() {
+            Some("normal") => style.letter_spacing = 0.0,
+            _ => {
+                if let Some(ls) = lp(value) {
+                    style.letter_spacing = ls;
+                }
+            }
+        },
+        "text-transform" => {
+            style.text_transform = match keyword(value).as_deref() {
+                Some("uppercase") => TextTransform::Uppercase,
+                Some("lowercase") => TextTransform::Lowercase,
+                Some("capitalize") => TextTransform::Capitalize,
+                _ => TextTransform::None,
+            };
+        }
+        "color" => {
+            if let Some(c) = color_from_value(value) {
+                style.color = Some(c);
+            }
+        }
+        "background" | "background-color" => {
+            if let Some(c) = color_from_value(value) {
+                style.background = Some(c);
+            }
+        }
+        "text-decoration" | "text-decoration-line" => match keyword(value).as_deref() {
+            Some("underline") => style.underline = true,
+            _ => {
+                if list_contains(value, "underline") {
+                    style.underline = true;
+                }
+            }
+        },
+        "white-space" => match keyword(value).as_deref() {
+            Some("pre") | Some("pre-wrap") | Some("break-spaces") => {
+                style.white_space = WhiteSpace::Pre
+            }
+            Some("nowrap") => style.white_space = WhiteSpace::NoWrap,
+            Some("normal") => style.white_space = WhiteSpace::Normal,
+            _ => {}
+        },
+        "margin" => expand_margin(style, value, &lctx),
+        "margin-top" => set(&mut style.margin.top, lp(value)),
+        "margin-right" => set_auto(&mut style.margin.right, &mut style.margin_auto.1, value, &lp),
+        "margin-bottom" => set(&mut style.margin.bottom, lp(value)),
+        "margin-left" => set_auto(&mut style.margin.left, &mut style.margin_auto.0, value, &lp),
+        "padding" => expand_edges(value, &lctx, &mut style.padding),
+        "padding-top" => set(&mut style.padding.top, lp(value)),
+        "padding-right" => set(&mut style.padding.right, lp(value)),
+        "padding-bottom" => set(&mut style.padding.bottom, lp(value)),
+        "padding-left" => set(&mut style.padding.left, lp(value)),
+        "border" => apply_border(style, value, None, &lctx),
+        "border-top" | "border-right" | "border-bottom" | "border-left" => {
+            let edge = name.strip_prefix("border-").unwrap();
+            apply_border(style, value, Some(edge), &lctx);
+        }
+        "border-width" => {
+            expand_edges(value, &lctx, &mut style.border_width);
+
+            // A width with no style drawn means no border at all, so
+            // give the width something to draw as.
+            if style.border_width != Edges::default() {
+                style.border_style = BorderStyle::Solid;
+            }
+        }
+        "border-style" => {
+            if let Some(kw) = keyword(value)
+                && let Some(s) = BorderStyle::from_keyword(&kw)
+            {
+                style.border_style = s;
+            }
+        }
+        "border-color" => {
+            if let Some(c) = color_from_value(value) {
+                style.border_color = Some(c);
+            }
+        }
+        "border-radius" => style.border_radius = dim(value),
+        "width" => style.width = dim(value),
+        "height" => style.height = dim(value),
+        "min-width" => style.min_width = dim(value),
+        "max-width" => style.max_width = dim(value),
+        "min-height" => style.min_height = dim(value),
+        "max-height" => style.max_height = dim(value),
+        "flex-direction" => {
+            if let Some(kw) = keyword(value) {
+                style.flex_direction = match kw.as_str() {
+                    "row" => FlexDirection::Row,
+                    "row-reverse" => FlexDirection::RowReverse,
+                    "column" => FlexDirection::Column,
+                    "column-reverse" => FlexDirection::ColumnReverse,
+                    _ => return,
+                };
+            }
+        }
+        "flex-wrap" => {
+            if let Some(kw) = keyword(value) {
+                style.flex_wrap = matches!(kw.as_str(), "wrap" | "wrap-reverse");
+            }
+        }
+        "justify-content" => match keyword(value).as_deref() {
+            Some("flex-start") | Some("start") => style.justify_content = JustifyContent::Start,
+            Some("center") => style.justify_content = JustifyContent::Center,
+            Some("flex-end") | Some("end") | Some("right") => {
+                style.justify_content = JustifyContent::End
+            }
+            Some("space-between") => style.justify_content = JustifyContent::SpaceBetween,
+            Some("space-around") | Some("space-evenly") => {
+                style.justify_content = JustifyContent::SpaceAround
+            }
+            _ => {}
+        },
+        "align-items" => match keyword(value).as_deref() {
+            Some("flex-start") | Some("start") => style.align_items = AlignItems::Start,
+            Some("center") => style.align_items = AlignItems::Center,
+            Some("flex-end") | Some("end") => style.align_items = AlignItems::End,
+            Some("stretch") => style.align_items = AlignItems::Stretch,
+            _ => {}
+        },
+        "flex-grow" => match value {
+            Value::Number(n) => style.flex_grow = n.value().max(0.0),
+            Value::Integer(i) => style.flex_grow = (i.value()).max(0) as f32,
+            _ => {}
+        },
+        "gap" | "row-gap" | "column-gap" => set(&mut style.gap, lp(value)),
+        "break-inside" | "page-break-inside" => {
+            if matches!(keyword(value).as_deref(), Some("avoid")) {
+                style.break_inside_avoid = true;
+            }
+        }
+        "page-break-before" | "break-before" => {
+            style.break_before = match keyword(value).as_deref() {
+                Some("always") | Some("page") => Break::Page,
+                Some("left") => Break::Left,
+                Some("right") => Break::Right,
+                _ => Break::Auto,
+            };
+        }
+        "page-break-after" | "break-after" => {
+            style.break_after = match keyword(value).as_deref() {
+                Some("always") | Some("page") => Break::Page,
+                Some("left") => Break::Left,
+                Some("right") => Break::Right,
+                _ => Break::Auto,
+            };
+        }
+        "page" => style.page = keyword(value),
+        "widows" => {
+            if let Value::Integer(i) = value {
+                style.widows = (i.value() as usize).max(1);
+            }
+        }
+        "orphans" => {
+            if let Value::Integer(i) = value {
+                style.orphans = (i.value() as usize).max(1);
+            }
+        }
+        "line-height" => match value {
+            Value::Number(n) => style.line_height = Some(n.value()),
+            Value::Integer(i) => style.line_height = Some(i.value() as f32),
+            Value::Length(_) => {
+                // Lengths resolve to a multiplier over the font size.
+                if let Some(lh) = lp(value) {
+                    style.line_height = Some(lh / style.font_size);
+                }
+            }
+            _ => {}
+        },
+        "content" => style.content = parse_content(value),
+        "object-fit" => {
+            if let Some(kw) = keyword(value) {
+                style.object_fit = match kw.as_str() {
+                    "cover" => ObjectFit::Cover,
+                    "contain" => ObjectFit::Contain,
+                    "none" => ObjectFit::None,
+                    _ => ObjectFit::Fill,
+                };
+            }
+        }
+        _ => {} // unsupported property: ignored
+    }
+}
+
+/// Write `value` into `slot` when it resolved to a length.
+fn set(slot: &mut f32, value: Option<f32>) {
+    if let Some(v) = value {
+        *slot = v;
+    }
+}
+
+/// Write a margin edge, tracking `auto` separately from its zeroed
+/// length.
+fn set_auto(
+    slot: &mut f32,
+    auto: &mut bool,
+    value: &Value,
+    lp: &impl Fn(&Value) -> Option<f32>,
+) {
+    if keyword(value).as_deref() == Some("auto") {
+        *auto = true;
+        *slot = 0.0;
+    } else {
+        *auto = false;
+        set(slot, lp(value));
+    }
+}
+
+/// Whether `value` is a list that contains the keyword `needle`.
+fn list_contains(value: &Value, needle: &str) -> bool {
+    match value {
+        Value::List(items) => items.iter().any(|v| keyword(v).as_deref() == Some(needle)),
+        _ => false,
+    }
+}
+
+/// CSS 1→4 margin expansion with `auto` support. `auto` sets the
+/// corresponding edge to 0 and flags it in `margin_auto` (only
+/// left/right autos have layout effect); anything that does not resolve
+/// leaves the edge alone on the top/bottom and zeroes the sides.
+fn expand_margin(style: &mut ComputedStyle, value: &Value, lctx: &LenCtx) {
+    let items: Vec<Option<f32>> = match value {
+        Value::List(items) => items
+            .iter()
+            .map(|v| match keyword(v).as_deref() {
+                Some("auto") => None,
+                _ => Some(resolve_length(v, lctx).unwrap_or(0.0)),
+            })
+            .collect(),
+        _ => match keyword(value).as_deref() {
+            Some("auto") => vec![None],
+            _ => vec![Some(resolve_length(value, lctx).unwrap_or(0.0))],
+        },
+    };
+
+    let (t, r, b, l) = match items.as_slice() {
+        [a] => (*a, *a, *a, *a),
+        [v, h] => (*v, *h, *v, *h),
+        [t, h, b] => (*t, *h, *b, *h),
+        [t, r, b, l] => (*t, *r, *b, *l),
+        _ => return,
+    };
+
+    set(&mut style.margin.top, t);
+    set(&mut style.margin.bottom, b);
+
+    match r {
+        None => {
+            style.margin_auto.1 = true;
+            style.margin.right = 0.0;
+        }
+        Some(v) => {
+            style.margin_auto.1 = false;
+            style.margin.right = v;
+        }
+    }
+
+    match l {
+        None => {
+            style.margin_auto.0 = true;
+            style.margin.left = 0.0;
+        }
+        Some(v) => {
+            style.margin_auto.0 = false;
+            style.margin.left = v;
+        }
+    }
+}
+
+/// `border[-edge]: <width> <style> <color>` in any order. With `edge`
+/// set, only that side's width is touched; the colour and style apply
+/// to the whole box (per-edge colours are out of scope).
+fn apply_border(style: &mut ComputedStyle, value: &Value, edge: Option<&str>, lctx: &LenCtx) {
+    let items: &[Value] = match value {
+        Value::List(items) => items,
+        v => std::slice::from_ref(v),
+    };
+
+    for item in items {
+        match item {
+            Value::Length(_) | Value::Integer(_) => {
+                if let Some(w) = resolve_length(item, lctx) {
+                    match edge {
+                        None => style.border_width = Edges::uniform(w),
+                        Some("top") => style.border_width.top = w,
+                        Some("right") => style.border_width.right = w,
+                        Some("bottom") => style.border_width.bottom = w,
+                        Some("left") => style.border_width.left = w,
+                        _ => {}
+                    }
+                }
+            }
+            Value::Color(_) => {
+                if let Some(c) = color_from_value(item) {
+                    style.border_color = Some(c);
+                }
+            }
+            Value::Identifier(_) => {
+                if let Some(kw) = keyword(item)
+                    && let Some(s) = BorderStyle::from_keyword(&kw)
+                {
+                    style.border_style = s;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A piece of a `content:` value in a page-margin box.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ContentPart {
+    /// Literal text.
+    Str(String),
+    /// `counter(page)` — the current page number.
+    PageCounter,
+    /// `counter(pages)` — the total page count.
+    PagesCounter,
+}
+
+/// Parse a `content` declaration value: quoted strings plus
+/// `counter(page)` / `counter(pages)`. Keywords (`none`, `normal`,
+/// `open-quote`, …) and anything unrecognized are dropped.
+pub fn parse_content(value: &Value) -> Vec<ContentPart> {
+    use mrk_css::css::values::Counter;
+
+    fn counter_name(name: &str) -> Option<ContentPart> {
+        match name {
+            "page" => Some(ContentPart::PageCounter),
+            "pages" => Some(ContentPart::PagesCounter),
+            _ => None,
+        }
+    }
+
+    fn counter_part(v: &Value) -> Option<ContentPart> {
+        match v {
+            Value::Function { name, args } if name == "counter" => match args.first() {
+                Some(Value::Identifier(i)) => counter_name(&i.to_string()),
+                _ => None,
+            },
+            Value::Counter(Counter::Counter { name, .. }) => counter_name(&name.to_string()),
+            _ => None,
+        }
+    }
+
+    match value {
+        Value::String(s) => vec![ContentPart::Str(s.as_str().to_string())],
+        Value::Function { .. } | Value::Counter(_) => counter_part(value).into_iter().collect(),
+        Value::List(items) => items
+            .iter()
+            .filter_map(|v| match v {
+                Value::String(s) => Some(ContentPart::Str(s.as_str().to_string())),
+                _ => counter_part(v),
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::UnitScale;
+    use mrk::el;
+    use mrk_css::css::parse::parse_stylesheet;
+
+    /// A page-like profile: points, black ink, `align-items: start`.
+    fn page_profile() -> StyleProfile {
+        StyleProfile {
+            scale: UnitScale::PT,
+            vh_factor: Some(1.414),
+            ex_units: false,
+            initial: |s| {
+                s.color = Some(Rgb8::BLACK);
+                s.border_color = Some(Rgb8::BLACK);
+                s.align_items = AlignItems::Start;
+            },
+            ua_defaults: |name, s| {
+                if matches!(name, "div" | "p" | "h1") {
+                    s.display = Display::Block;
+                }
+                if name == "h1" {
+                    s.font_size = 24.0;
+                }
+            },
+        }
+    }
+
+    /// A terminal-like profile: CSS pixels, medium defaults unset.
+    fn terminal_profile() -> StyleProfile {
+        StyleProfile {
+            scale: UnitScale::PX,
+            vh_factor: None,
+            ex_units: true,
+            initial: |_| {},
+            ua_defaults: |name, s| {
+                if matches!(name, "div" | "p" | "h1") {
+                    s.display = Display::Block;
+                }
+                if name == "h1" {
+                    s.font_style = s.font_style.with_bold(true);
+                }
+            },
+        }
+    }
+
+    fn compute(css: &str, profile: &StyleProfile) -> ComputedStyle {
+        compute_el("div", css, profile)
+    }
+
+    fn compute_el(name: &'static str, css: &str, profile: &StyleProfile) -> ComputedStyle {
+        let sheet = parse_stylesheet(css);
+        let node = el(name);
+        compute_style(&node, &sheet, None, &ElemCtx::default(), profile)
+    }
+
+    #[test]
+    fn initials_follow_the_profile() {
+        let page = compute("div {}", &page_profile());
+        let terminal = compute("div {}", &terminal_profile());
+
+        // 12pt on a page is the same size as 16px on a screen.
+        assert_eq!(page.font_size, 12.0);
+        assert_eq!(terminal.font_size, 16.0);
+
+        // A page starts in black ink; a terminal starts at its defaults.
+        assert_eq!(page.color, Some(Rgb8::BLACK));
+        assert_eq!(terminal.color, None);
+
+        // CSS starts stretched; a page measures from the top instead.
+        assert_eq!(page.align_items, AlignItems::Start);
+        assert_eq!(terminal.align_items, AlignItems::Stretch);
+    }
+
+    #[test]
+    fn author_declarations_win_over_ua_defaults() {
+        let page = compute_el("h1", "h1 { font-size: 30pt; display: flex; }", &page_profile());
+
+        assert_eq!(page.font_size, 30.0);
+        assert_eq!(page.display, Display::Flex);
+
+        // Unset properties keep the medium's UA default.
+        let untouched = compute_el("h1", "h1 {}", &page_profile());
+        assert_eq!(untouched.font_size, 24.0);
+        assert_eq!(untouched.display, Display::Block);
+    }
+
+    #[test]
+    fn text_properties_inherit_and_carry_cell_attributes() {
+        let sheet = parse_stylesheet("h1 { color: red; text-align: center; } a { text-decoration: underline; }");
+        let parent_node = el("h1");
+        let parent = compute_style(&parent_node, &sheet, None, &ElemCtx::default(), &terminal_profile());
+
+        let child_node = el("a");
+        let child = compute_style(
+            &child_node,
+            &sheet,
+            Some(&parent),
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+
+        assert_eq!(child.color, Some(Rgb8::new(255, 0, 0)));
+        assert_eq!(child.text_align, TextAlign::Center);
+        assert_eq!(child.font_size, parent.font_size);
+        // The child's own declaration, not the parent's.
+        assert!(child.underline);
+        assert!(!parent.underline);
+    }
+
+    #[test]
+    fn weight_and_slant_modify_only_their_own_axis() {
+        let bold_italic = FontStyle::BoldItalic;
+
+        assert_eq!(bold_italic.with_bold(false), FontStyle::Italic);
+        assert_eq!(bold_italic.with_italic(false), FontStyle::Bold);
+        assert_eq!(FontStyle::Bold.with_bold(false), FontStyle::Normal);
+        assert_eq!(FontStyle::Italic.with_italic(false), FontStyle::Normal);
+
+        // `font-weight: normal` on a slanted face keeps the slant.
+        let s = compute("div { font-style: italic; font-weight: normal; }", &terminal_profile());
+        assert_eq!(s.font_style, FontStyle::Italic);
+    }
+
+    #[test]
+    fn lengths_resolve_in_the_profiles_own_units() {
+        let css = "div { padding: 12px; width: 50%; }";
+
+        // 12px is 9pt but still 12 CSS pixels.
+        assert_eq!(compute(css, &page_profile()).padding, Edges::uniform(9.0));
+        assert_eq!(compute(css, &terminal_profile()).padding, Edges::uniform(12.0));
+
+        // Box percentages stay a dimension: the width is not known yet.
+        assert_eq!(compute(css, &page_profile()).width, Dimension::Percent(0.5));
+    }
+
+    #[test]
+    fn margin_shorthand_tracks_auto_edges() {
+        let s = compute("div { margin: 4pt auto 8pt; }", &page_profile());
+
+        assert_eq!(s.margin.top, 4.0);
+        assert_eq!(s.margin.bottom, 8.0);
+        assert_eq!(s.margin.left, 0.0);
+        assert_eq!(s.margin_auto, (true, true));
+    }
+
+    #[test]
+    fn border_shorthand_accepts_any_order() {
+        let s = compute("div { border: 2px solid red; }", &page_profile());
+
+        assert_eq!(s.border_width, Edges::uniform(1.5));
+        assert_eq!(s.border_style, BorderStyle::Solid);
+        assert_eq!(s.border_color, Some(Rgb8::new(255, 0, 0)));
+
+        // A width with no style still gets one, so it draws.
+        let width_only = compute("div { border-width: 3px; }", &terminal_profile());
+        assert_eq!(width_only.border_style, BorderStyle::Solid);
+    }
+
+    #[test]
+    fn flex_properties_take_their_keywords() {
+        let s = compute(
+            "div { display: flex; flex-direction: column-reverse; flex-wrap: wrap-reverse; \
+             justify-content: space-around; align-items: end; gap: 6px; }",
+            &terminal_profile(),
+        );
+
+        assert_eq!(s.display, Display::Flex);
+        assert_eq!(s.flex_direction, FlexDirection::ColumnReverse);
+        assert!(s.flex_wrap);
+        assert_eq!(s.justify_content, JustifyContent::SpaceAround);
+        assert_eq!(s.align_items, AlignItems::End);
+        assert_eq!(s.gap, 6.0);
+    }
+
+    #[test]
+    fn viewport_units_need_a_height_axis() {
+        let node = el("div");
+        let ctx = ElemCtx { viewport_width_px: 600.0, ..ElemCtx::default() };
+
+        let sheet = parse_stylesheet("div { width: 50vw; height: 50vh; }");
+        let page = compute_style(&node, &sheet, None, &ctx, &page_profile());
+        assert_eq!(page.width, Dimension::Length(225.0)); // 50% of 600px in pt
+        assert_eq!(page.height, Dimension::Length(318.15)); // 50vh of a 4:3 page
+
+        // The terminal has no height axis: `vh` leaves the height alone.
+        let sheet = parse_stylesheet("div { height: 50vh; }");
+        let terminal = compute_style(&node, &sheet, None, &ctx, &terminal_profile());
+        assert_eq!(terminal.height, Dimension::Auto);
+    }
+
+    #[test]
+    fn content_parses_strings_and_counters() {
+        assert_eq!(
+            parse_content(&declared("div { content: \"Page \"; }", "content")),
+            vec![ContentPart::Str("Page ".to_string())]
+        );
+        assert_eq!(
+            parse_content(&declared("div { content: counter(page); }", "content")),
+            vec![ContentPart::PageCounter]
+        );
+        assert!(parse_content(&declared("div { content: none; }", "content")).is_empty());
+    }
+
+    fn declared(css: &str, property: &str) -> Value {
+        use mrk_css::css::at_rules::RuleOrAtRule;
+
+        for item in parse_stylesheet(css).items() {
+
+            if let RuleOrAtRule::Rule(rule) = item
+                && let Some(d) = rule.declarations.iter().find(|d| d.name == property)
+            {
+                return d.value.clone();
+            }
+
+        }
+
+        panic!("property {property} not found in {css}");
+    }
+}
