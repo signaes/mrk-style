@@ -374,6 +374,10 @@ pub fn apply_declaration(
             }
         }
         "text-decoration" | "text-decoration-line" => match keyword(value).as_deref() {
+            // `none` clears the decoration, so a medium's default can be
+            // turned off by the author — which is the whole point of the
+            // property.
+            Some("none") => style.underline = false,
             Some("underline") => style.underline = true,
             _ => {
                 if list_contains(value, "underline") {
@@ -815,6 +819,19 @@ mod tests {
         // The child's own declaration, not the parent's.
         assert!(child.underline);
         assert!(!parent.underline);
+    }
+
+    #[test]
+    fn text_decoration_none_clears_the_underline() {
+        // A medium's default can be turned off: that is what `none` is for.
+        let sheet = parse_stylesheet("a { text-decoration: none; }");
+        let node = el("a");
+        let style = compute_style(&node, &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert!(!style.underline);
+
+        let sheet = parse_stylesheet("a { text-decoration: underline; }");
+        let style = compute_style(&node, &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert!(style.underline);
     }
 
     #[test]
