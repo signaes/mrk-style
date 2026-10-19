@@ -130,6 +130,23 @@ impl AlignSelf {
     }
 }
 
+/// Whether an element is painted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Visibility {
+    /// The element is painted.
+    #[default]
+    Visible,
+    /// The element is not painted, but it still takes up its space.
+    Hidden,
+}
+
+impl Visibility {
+    /// True when the element is painted.
+    pub fn is_visible(self) -> bool {
+        matches!(self, Visibility::Visible)
+    }
+}
+
 /// Border line style.
 ///
 /// A terminal has no dashes, so it collapses every drawn style to a solid

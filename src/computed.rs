@@ -13,7 +13,7 @@ use mrk_css::css::{Declaration, StyleSheet, Value};
 use crate::color::{Rgb8, color_from_value};
 use crate::profile::{LenCtx, StyleProfile, expand_edges, resolve_length};
 use crate::properties::{
-    AlignSelf,
+    AlignSelf, Visibility,
     AlignItems, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle, JustifyContent,
     ObjectFit, TextAlign, TextTransform, WhiteSpace,
 };
@@ -100,6 +100,11 @@ pub struct ComputedStyle {
     pub underline: bool,
     /// Whether text is drawn faint.
     pub dim: bool,
+    /// Whether the element is painted.
+    ///
+    /// Inherited, as CSS says: a hidden element's children are hidden
+    /// too, unless a child says otherwise.
+    pub visibility: Visibility,
     /// The cursor over the element, or `None` for the default one.
     ///
     /// Inherited, as CSS says: the cursor belongs to whatever is under
@@ -200,6 +205,7 @@ impl ComputedStyle {
             background: None,
             underline: false,
             dim: false,
+            visibility: Visibility::Visible,
             cursor: None,
             overflow: Overflow::Visible,
             box_shadow: Vec::new(),
@@ -262,6 +268,7 @@ impl ComputedStyle {
         self.orphans = parent.orphans;
         self.dim = parent.dim;
         self.underline = parent.underline;
+        self.visibility = parent.visibility;
         self.cursor = parent.cursor.clone();
         self.white_space = parent.white_space;
     }
@@ -450,6 +457,12 @@ pub fn apply_declaration(
             if let Some(c) = color_from_value(value) {
                 style.background = Some(c);
             }
+        }
+        "visibility" => {
+            style.visibility = match keyword(value).as_deref() {
+                Some("hidden") | Some("collapse") => Visibility::Hidden,
+                _ => Visibility::Visible,
+            };
         }
         "cursor" => {
             style.cursor = keyword(value).filter(|k| !k.is_empty());
