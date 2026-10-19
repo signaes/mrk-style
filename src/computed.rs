@@ -19,6 +19,29 @@ use crate::properties::{
 use crate::selector::ElemCtx;
 use crate::values::{Edges, first_family, keyword};
 
+/// A drop shadow under a box.
+///
+/// The shape of a CSS `box-shadow`: an offset, a blur, a spread, and a
+/// colour.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoxShadow {
+    /// How far the shadow is offset, horizontally and vertically.
+    pub offset: (f32, f32),
+    /// The blur radius: the larger, the softer the shadow's edge.
+    pub blur: f32,
+    /// How far the shadow grows past the box's edges.
+    pub spread: f32,
+    /// The shadow's colour, or `None` for the medium's default.
+    pub color: Option<Rgb8>,
+    /// The shadow's opacity, `0.0` to `1.0`.
+    ///
+    /// The style's colours are opaque, so the alpha travels beside the
+    /// colour rather than inside it.
+    pub alpha: f32,
+    /// Whether the shadow is drawn *inside* the box.
+    pub inset: bool,
+}
+
 /// The resolved style of one element.
 ///
 /// Every length is in the [`StyleProfile`]'s units — points on a page,
@@ -50,6 +73,8 @@ pub struct ComputedStyle {
     pub underline: bool,
     /// Whether text is drawn faint.
     pub dim: bool,
+    /// The drop shadows under the box, in the order they are painted.
+    pub box_shadow: Vec<BoxShadow>,
     /// The group's opacity, `0.0` to `1.0`.
     ///
     /// Not inherited: it applies to the element's own group, and the
@@ -135,6 +160,7 @@ impl ComputedStyle {
             background: None,
             underline: false,
             dim: false,
+            box_shadow: Vec::new(),
             opacity: 1.0,
             white_space: WhiteSpace::Normal,
             margin: Edges::default(),
@@ -379,6 +405,11 @@ pub fn apply_declaration(
                 style.background = Some(c);
             }
         }
+        "box-shadow" => {
+            if let Some(shadow) = parse_box_shadow(value, &lp) {
+                style.box_shadow = vec![shadow];
+            }
+        }
         "opacity" => match value {
             Value::Number(n) => style.opacity = n.value().clamp(0.0, 1.0),
             Value::Integer(i) => style.opacity = (i.value() as f32).clamp(0.0, 1.0),
@@ -568,6 +599,65 @@ fn set_auto(
     } else {
         *auto = false;
         set(slot, lp(value));
+    }
+}
+
+/// Read a CSS `box-shadow` value: an offset, an optional blur, an optional
+/// spread, and an optional colour.
+///
+/// The lengths are in the order they appear; the colour may come first or
+/// last, as CSS allows.
+fn parse_box_shadow(value: &Value, lp: &impl Fn(&Value) -> Option<f32>) -> Option<BoxShadow> {
+    let items: Vec<&Value> = match value {
+        Value::List(items) => items.iter().collect(),
+        other => vec![other],
+    };
+
+    let mut lengths: Vec<f32> = Vec::new();
+    let mut color = None;
+    let mut alpha = 1.0f32;
+    let mut inset = false;
+
+    for item in items {
+        if keyword(item).as_deref() == Some("inset") {
+            inset = true;
+            continue;
+        }
+        if let Value::Color(c) = item {
+            if let Some((rgb, a)) = color_rgb(c) {
+                color = Some(rgb);
+                // The style's colours are opaque, so the alpha travels
+                // beside the colour.
+                alpha = a;
+            }
+            continue;
+        }
+        if let Some(length) = lp(item) {
+            lengths.push(length);
+        }
+    }
+
+    if lengths.len() < 2 {
+        return None;
+    }
+
+    Some(BoxShadow {
+        offset: (lengths[0], lengths[1]),
+        blur: lengths.get(2).copied().unwrap_or(0.0),
+        spread: lengths.get(3).copied().unwrap_or(0.0),
+        color,
+        alpha,
+        inset,
+    })
+}
+
+/// A CSS colour as the style's opaque colour, with its alpha beside it.
+fn color_rgb(color: &mrk_css::css::values::Color) -> Option<(Rgb8, f32)> {
+    use mrk_css::css::values::ColorKind;
+    let rgb = color.clone().into_rgb().ok()?;
+    match rgb.kind() {
+        ColorKind::Rgb { r, g, b, alpha } => Some((Rgb8::new(*r, *g, *b), alpha.unwrap_or(1.0))),
+        _ => None,
     }
 }
 
@@ -844,6 +934,27 @@ mod tests {
         let sheet = parse_stylesheet("a { text-decoration: underline; }");
         let style = compute_style(&node, &sheet, None, &ElemCtx::default(), &terminal_profile());
         assert!(style.underline);
+    }
+
+    #[test]
+    fn a_box_shadow_reads_its_parts() {
+        let sheet = parse_stylesheet("div { box-shadow: 2px 4px 6px 1px rgba(0, 0, 0, 0.5); }");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert_eq!(style.box_shadow.len(), 1);
+        let shadow = style.box_shadow[0];
+        assert_eq!(shadow.offset, (2.0, 4.0));
+        assert_eq!(shadow.blur, 6.0);
+        assert_eq!(shadow.spread, 1.0);
+        assert_eq!(shadow.color, Some(Rgb8::new(0, 0, 0)));
+        assert!((shadow.alpha - 0.5).abs() < 1e-6, "the alpha travels beside the colour");
+        assert!(!shadow.inset);
+    }
+
+    #[test]
+    fn a_box_shadow_needs_an_offset() {
+        let sheet = parse_stylesheet("div { box-shadow: none; }");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert!(style.box_shadow.is_empty());
     }
 
     #[test]
