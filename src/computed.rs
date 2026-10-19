@@ -13,7 +13,7 @@ use mrk_css::css::{Declaration, StyleSheet, Value};
 use crate::color::{Rgb8, color_from_value};
 use crate::profile::{LenCtx, StyleProfile, expand_edges, resolve_length};
 use crate::properties::{
-    AlignSelf, Visibility,
+    AlignSelf, Position, Visibility,
     AlignItems, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle, JustifyContent,
     ObjectFit, TextAlign, TextTransform, WhiteSpace,
 };
@@ -112,6 +112,11 @@ pub struct ComputedStyle {
     pub cursor: Option<String>,
     /// How the box handles the content that does not fit.
     pub overflow: Overflow,
+    /// How the element is placed.
+    pub position: Position,
+    /// The element's insets: how far it is offset from its containing
+    /// block's edges.
+    pub inset: Edges,
     /// The drop shadows under the box, in the order they are painted.
     pub box_shadow: Vec<BoxShadow>,
     /// The group's opacity, `0.0` to `1.0`.
@@ -208,6 +213,8 @@ impl ComputedStyle {
             visibility: Visibility::Visible,
             cursor: None,
             overflow: Overflow::Visible,
+            position: Position::Static,
+            inset: Edges::default(),
             box_shadow: Vec::new(),
             opacity: 1.0,
             white_space: WhiteSpace::Normal,
@@ -466,6 +473,25 @@ pub fn apply_declaration(
         }
         "cursor" => {
             style.cursor = keyword(value).filter(|k| !k.is_empty());
+        }
+        "position" => {
+            style.position = match keyword(value).as_deref() {
+                Some("relative") => Position::Relative,
+                Some("absolute") => Position::Absolute,
+                Some("fixed") => Position::Fixed,
+                Some("sticky") => Position::Sticky,
+                _ => Position::Static,
+            };
+        }
+        "top" | "right" | "bottom" | "left" => {
+            let mut edges = Edges::default();
+            expand_edges(value, &lctx, &mut edges);
+            match name {
+                "top" => style.inset.top = edges.top,
+                "right" => style.inset.right = edges.right,
+                "bottom" => style.inset.bottom = edges.bottom,
+                _ => style.inset.left = edges.left,
+            }
         }
         "overflow" => {
             style.overflow = match keyword(value).as_deref() {

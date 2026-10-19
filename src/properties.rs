@@ -20,6 +20,35 @@ pub enum Display {
     Flex,
 }
 
+/// How an element is placed in its containing block.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Position {
+    /// The element sits where the flow puts it.
+    #[default]
+    Static,
+    /// The element sits where the flow puts it, offset by its own insets.
+    Relative,
+    /// The element is taken out of the flow and placed by its insets.
+    Absolute,
+    /// The element is placed by its insets against the viewport.
+    Fixed,
+    /// The element stays in the flow until it is scrolled past.
+    Sticky,
+}
+
+impl Position {
+    /// True when the element is placed by its own insets rather than by
+    /// the flow.
+    pub fn is_out_of_flow(self) -> bool {
+        matches!(self, Position::Absolute | Position::Fixed)
+    }
+
+    /// True when the element is a containing block for its descendants.
+    pub fn is_containing_block(self) -> bool {
+        !matches!(self, Position::Static)
+    }
+}
+
 /// Alignment of text along the inline axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextAlign {
