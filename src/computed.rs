@@ -19,6 +19,32 @@ use crate::properties::{
 use crate::selector::ElemCtx;
 use crate::values::{Edges, first_family, keyword};
 
+/// How a box handles the content that does not fit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Overflow {
+    /// The content spills out of the box, visibly.
+    #[default]
+    Visible,
+    /// The content is clipped to the box, and cannot be scrolled to.
+    Hidden,
+    /// The content is clipped to the box, and can be scrolled.
+    Scroll,
+    /// The content is clipped to the box, and can be scrolled.
+    Auto,
+}
+
+impl Overflow {
+    /// True when the content is clipped to the box.
+    pub fn clips(self) -> bool {
+        !matches!(self, Overflow::Visible)
+    }
+
+    /// True when the content can be scrolled to.
+    pub fn scrolls(self) -> bool {
+        matches!(self, Overflow::Scroll | Overflow::Auto)
+    }
+}
+
 /// A drop shadow under a box.
 ///
 /// The shape of a CSS `box-shadow`: an offset, a blur, a spread, and a
@@ -73,6 +99,8 @@ pub struct ComputedStyle {
     pub underline: bool,
     /// Whether text is drawn faint.
     pub dim: bool,
+    /// How the box handles the content that does not fit.
+    pub overflow: Overflow,
     /// The drop shadows under the box, in the order they are painted.
     pub box_shadow: Vec<BoxShadow>,
     /// The group's opacity, `0.0` to `1.0`.
@@ -160,6 +188,7 @@ impl ComputedStyle {
             background: None,
             underline: false,
             dim: false,
+            overflow: Overflow::Visible,
             box_shadow: Vec::new(),
             opacity: 1.0,
             white_space: WhiteSpace::Normal,
@@ -404,6 +433,14 @@ pub fn apply_declaration(
             if let Some(c) = color_from_value(value) {
                 style.background = Some(c);
             }
+        }
+        "overflow" => {
+            style.overflow = match keyword(value).as_deref() {
+                Some("hidden") => Overflow::Hidden,
+                Some("scroll") => Overflow::Scroll,
+                Some("auto") => Overflow::Auto,
+                _ => Overflow::Visible,
+            };
         }
         "box-shadow" => {
             if let Some(shadow) = parse_box_shadow(value, &lp) {
@@ -934,6 +971,29 @@ mod tests {
         let sheet = parse_stylesheet("a { text-decoration: underline; }");
         let style = compute_style(&node, &sheet, None, &ElemCtx::default(), &terminal_profile());
         assert!(style.underline);
+    }
+
+    #[test]
+    fn overflow_reads_its_keyword() {
+        let cases = [
+            ("visible", Overflow::Visible),
+            ("hidden", Overflow::Hidden),
+            ("scroll", Overflow::Scroll),
+            ("auto", Overflow::Auto),
+        ];
+        for (keyword, want) in cases {
+            let sheet = parse_stylesheet(&format!("div {{ overflow: {keyword}; }}"));
+            let style =
+                compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+            assert_eq!(style.overflow, want, "{keyword}");
+        }
+
+        // Unset, the content spills out.
+        let sheet = parse_stylesheet("");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert_eq!(style.overflow, Overflow::Visible);
+        assert!(!style.overflow.clips());
+        assert!(!style.overflow.scrolls());
     }
 
     #[test]

@@ -62,8 +62,8 @@ mod values;
 pub use cascade::{matched_declarations, matched_pseudo_declarations};
 pub use color::{Rgb8, color_from_value};
 pub use computed::{
-    ComputedStyle, ContentPart, apply_declaration, compute_from_decls, compute_pseudo_style,
-    compute_style, parse_content,
+    BoxShadow, ComputedStyle, ContentPart, Overflow, apply_declaration, compute_from_decls,
+    compute_pseudo_style, compute_style, parse_content,
 };
 pub use profile::{LenCtx, StyleProfile, UnitScale, expand_edges, resolve_length};
 pub use properties::{
