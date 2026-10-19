@@ -13,6 +13,7 @@ use mrk_css::css::{Declaration, StyleSheet, Value};
 use crate::color::{Rgb8, color_from_value};
 use crate::profile::{LenCtx, StyleProfile, expand_edges, resolve_length};
 use crate::properties::{
+    AlignSelf,
     AlignItems, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle, JustifyContent,
     ObjectFit, TextAlign, TextTransform, WhiteSpace,
 };
@@ -146,6 +147,12 @@ pub struct ComputedStyle {
     pub align_items: AlignItems,
     /// Flex grow factor.
     pub flex_grow: f32,
+    /// Flex shrink factor: how much of the overflow this item gives up.
+    pub flex_shrink: f32,
+    /// The item's main size before it grows or shrinks.
+    pub flex_basis: Dimension,
+    /// How the item aligns itself on the container's cross axis.
+    pub align_self: AlignSelf,
     /// Gap between flex items.
     pub gap: f32,
     /// Forced break before this box (page media).
@@ -210,6 +217,9 @@ impl ComputedStyle {
             justify_content: JustifyContent::Start,
             align_items: AlignItems::Stretch,
             flex_grow: 0.0,
+            flex_shrink: 1.0,
+            flex_basis: Dimension::Auto,
+            align_self: AlignSelf::Auto,
             gap: 0.0,
             break_before: Break::Auto,
             break_after: Break::Auto,
@@ -556,6 +566,26 @@ pub fn apply_declaration(
             Value::Integer(i) => style.flex_grow = (i.value()).max(0) as f32,
             _ => {}
         },
+        "flex-shrink" => match value {
+            Value::Number(n) => style.flex_shrink = n.value().max(0.0),
+            Value::Integer(i) => style.flex_shrink = (i.value()).max(0) as f32,
+            _ => {}
+        },
+        "flex-basis" => {
+            style.flex_basis = match value {
+                Value::Percentage(p) => Dimension::Percent(p.value() / 100.0),
+                _ => lp(value).map(Dimension::Length).unwrap_or(Dimension::Auto),
+            };
+        }
+        "align-self" => {
+            style.align_self = match keyword(value).as_deref() {
+                Some("flex-start") | Some("start") => AlignSelf::Start,
+                Some("center") => AlignSelf::Center,
+                Some("flex-end") | Some("end") => AlignSelf::End,
+                Some("stretch") => AlignSelf::Stretch,
+                _ => AlignSelf::Auto,
+            };
+        }
         "gap" | "row-gap" | "column-gap" => set(&mut style.gap, lp(value)),
         "break-inside" | "page-break-inside" => {
             if matches!(keyword(value).as_deref(), Some("avoid")) {

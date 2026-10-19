@@ -67,7 +67,8 @@ pub use computed::{
 };
 pub use profile::{LenCtx, StyleProfile, UnitScale, expand_edges, resolve_length};
 pub use properties::{
-    AlignItems, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle, JustifyContent,
+    AlignItems, AlignSelf, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle,
+    JustifyContent,
     ObjectFit, TextAlign, TextTransform, WhiteSpace,
 };
 pub use selector::{

@@ -98,6 +98,38 @@ pub enum AlignItems {
     Stretch,
 }
 
+/// How an item aligns itself on its container's cross axis.
+///
+/// The same choices as `align-items`, plus `auto` — which means "use the
+/// container's".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlignSelf {
+    /// Use the container's `align-items`.
+    #[default]
+    Auto,
+    /// Aligned to the cross-axis start.
+    Start,
+    /// Centred on the cross axis.
+    Center,
+    /// Aligned to the cross-axis end.
+    End,
+    /// Stretched to fill the cross axis.
+    Stretch,
+}
+
+impl AlignSelf {
+    /// The alignment to use, given the container's `align-items`.
+    pub fn resolve(self, container: AlignItems) -> AlignItems {
+        match self {
+            AlignSelf::Auto => container,
+            AlignSelf::Start => AlignItems::Start,
+            AlignSelf::Center => AlignItems::Center,
+            AlignSelf::End => AlignItems::End,
+            AlignSelf::Stretch => AlignItems::Stretch,
+        }
+    }
+}
+
 /// Border line style.
 ///
 /// A terminal has no dashes, so it collapses every drawn style to a solid
