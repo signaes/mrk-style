@@ -50,6 +50,11 @@ pub struct ComputedStyle {
     pub underline: bool,
     /// Whether text is drawn faint.
     pub dim: bool,
+    /// The group's opacity, `0.0` to `1.0`.
+    ///
+    /// Not inherited: it applies to the element's own group, and the
+    /// children are composited into it as one.
+    pub opacity: f32,
     /// White-space handling.
     pub white_space: WhiteSpace,
     /// Outer margin.
@@ -130,6 +135,7 @@ impl ComputedStyle {
             background: None,
             underline: false,
             dim: false,
+            opacity: 1.0,
             white_space: WhiteSpace::Normal,
             margin: Edges::default(),
             margin_auto: (false, false),
@@ -373,6 +379,12 @@ pub fn apply_declaration(
                 style.background = Some(c);
             }
         }
+        "opacity" => match value {
+            Value::Number(n) => style.opacity = n.value().clamp(0.0, 1.0),
+            Value::Integer(i) => style.opacity = (i.value() as f32).clamp(0.0, 1.0),
+            Value::Percentage(p) => style.opacity = (p.value() / 100.0).clamp(0.0, 1.0),
+            _ => {}
+        },
         "text-decoration" | "text-decoration-line" => match keyword(value).as_deref() {
             // `none` clears the decoration, so a medium's default can be
             // turned off by the author — which is the whole point of the
@@ -832,6 +844,43 @@ mod tests {
         let sheet = parse_stylesheet("a { text-decoration: underline; }");
         let style = compute_style(&node, &sheet, None, &ElemCtx::default(), &terminal_profile());
         assert!(style.underline);
+    }
+
+    #[test]
+    fn opacity_is_a_number_between_zero_and_one() {
+        let sheet = parse_stylesheet("div { opacity: 0.5; }");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert_eq!(style.opacity, 0.5);
+
+        // A percentage is a fraction of opaque.
+        let sheet = parse_stylesheet("div { opacity: 40%; }");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert!((style.opacity - 0.4).abs() < 1e-6);
+
+        // Out of range is clamped, and unset is opaque.
+        let sheet = parse_stylesheet("div { opacity: 3; }");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert_eq!(style.opacity, 1.0);
+        let sheet = parse_stylesheet("");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert_eq!(style.opacity, 1.0);
+    }
+
+    #[test]
+    fn opacity_is_not_inherited() {
+        // The children are composited into the group's layer, so the
+        // group's own opacity is the only one that applies.
+        let sheet = parse_stylesheet("div { opacity: 0.5; }");
+        let parent = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let child = compute_style(
+            &el("span"),
+            &sheet,
+            Some(&parent),
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert_eq!(parent.opacity, 0.5);
+        assert_eq!(child.opacity, 1.0);
     }
 
     #[test]
