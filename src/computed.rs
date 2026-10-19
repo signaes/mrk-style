@@ -100,6 +100,11 @@ pub struct ComputedStyle {
     pub underline: bool,
     /// Whether text is drawn faint.
     pub dim: bool,
+    /// The cursor over the element, or `None` for the default one.
+    ///
+    /// Inherited, as CSS says: the cursor belongs to whatever is under
+    /// the pointer, and a child inherits its parent's.
+    pub cursor: Option<String>,
     /// How the box handles the content that does not fit.
     pub overflow: Overflow,
     /// The drop shadows under the box, in the order they are painted.
@@ -195,6 +200,7 @@ impl ComputedStyle {
             background: None,
             underline: false,
             dim: false,
+            cursor: None,
             overflow: Overflow::Visible,
             box_shadow: Vec::new(),
             opacity: 1.0,
@@ -256,6 +262,7 @@ impl ComputedStyle {
         self.orphans = parent.orphans;
         self.dim = parent.dim;
         self.underline = parent.underline;
+        self.cursor = parent.cursor.clone();
         self.white_space = parent.white_space;
     }
 }
@@ -443,6 +450,9 @@ pub fn apply_declaration(
             if let Some(c) = color_from_value(value) {
                 style.background = Some(c);
             }
+        }
+        "cursor" => {
+            style.cursor = keyword(value).filter(|k| !k.is_empty());
         }
         "overflow" => {
             style.overflow = match keyword(value).as_deref() {
