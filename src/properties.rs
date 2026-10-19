@@ -100,6 +100,30 @@ pub enum AlignItems {
 
 /// How an item aligns itself on its container's cross axis.
 ///
+/// The interaction state of an element.
+///
+/// The cascade needs it to match the state pseudo-classes — `:hover`,
+/// `:focus`, `:active` — which is how a UI says "this button looks
+/// different while the pointer is on it".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ElementState {
+    /// The pointer is over the element.
+    pub hovered: bool,
+    /// The element holds keyboard focus.
+    pub focused: bool,
+    /// A press is in progress on the element.
+    pub active: bool,
+}
+
+impl ElementState {
+    /// The state of an element that is in none of the states.
+    pub const NONE: ElementState = ElementState {
+        hovered: false,
+        focused: false,
+        active: false,
+    };
+}
+
 /// The same choices as `align-items`, plus `auto` — which means "use the
 /// container's".
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

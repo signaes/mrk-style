@@ -3,6 +3,8 @@
 use mrk::{AttributeType, Element};
 use mrk_css::css::selector::{PseudoSelector, Selector};
 
+use crate::properties::ElementState;
+
 /// Selector specificity `(id, class+attribute+pseudo-class, type)`.
 pub type Specificity = (u32, u32, u32);
 
@@ -69,6 +71,12 @@ pub struct ElemCtx<'a> {
     /// A PDF renderer passes the page width; a terminal passes its column
     /// count converted to px.
     pub viewport_width_px: f32,
+    /// The element's interaction state, for `:hover`, `:focus` and
+    /// `:active`.
+    ///
+    /// A medium that has no interaction — a page, a terminal — leaves it
+    /// as [`ElementState::NONE`], and the state rules simply never match.
+    pub state: ElementState,
 }
 
 impl ElemCtx<'_> {
@@ -150,6 +158,12 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                 "root" => ancestors.is_empty(),
                 "first-child" => ctx.prev_elements.is_empty(),
                 "last-child" => false, // needs following siblings; rarely used
+                // The interaction states. An element matches `:hover` when
+                // the pointer is on it, `:focus` when it holds keyboard
+                // focus, and `:active` while a press is on it.
+                "hover" => ctx.state.hovered,
+                "focus" => ctx.state.focused,
+                "active" => ctx.state.active,
                 // Page pseudo-classes (:first, :left, :right) are @page
                 // context, never element selectors.
                 _ => false,
@@ -186,6 +200,7 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                     ancestors: &ancestors[..i],
                     prev_elements: &[],
                     viewport_width_px: ctx.viewport_width_px,
+                    state: ElementState::NONE,
                 })
             })
         }
@@ -196,6 +211,7 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                         ancestors: &ancestors[..ancestors.len() - 1],
                         prev_elements: &[],
                         viewport_width_px: ctx.viewport_width_px,
+                        state: ElementState::NONE,
                     }),
                     None => false,
                 }
@@ -207,6 +223,7 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                         ancestors,
                         prev_elements: &ctx.prev_elements[..ctx.prev_elements.len() - 1],
                         viewport_width_px: ctx.viewport_width_px,
+                        state: ElementState::NONE,
                     }),
                     None => false,
                 }
@@ -218,6 +235,7 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                         ancestors,
                         prev_elements: &ctx.prev_elements[..i],
                         viewport_width_px: ctx.viewport_width_px,
+                        state: ElementState::NONE,
                     })
                 })
         }
@@ -275,6 +293,7 @@ pub fn selector_matches_pseudo(
                     ancestors: &ancestors[..i],
                     prev_elements: &[],
                     viewport_width_px: ctx.viewport_width_px,
+                    state: ElementState::NONE,
                 })
             })
         }
@@ -285,6 +304,7 @@ pub fn selector_matches_pseudo(
                         ancestors: &ancestors[..ancestors.len() - 1],
                         prev_elements: &[],
                         viewport_width_px: ctx.viewport_width_px,
+                        state: ElementState::NONE,
                     }),
                     None => false,
                 }
@@ -296,6 +316,7 @@ pub fn selector_matches_pseudo(
                         ancestors,
                         prev_elements: &ctx.prev_elements[..ctx.prev_elements.len() - 1],
                         viewport_width_px: ctx.viewport_width_px,
+                        state: ElementState::NONE,
                     }),
                     None => false,
                 }
@@ -307,6 +328,7 @@ pub fn selector_matches_pseudo(
                         ancestors,
                         prev_elements: &ctx.prev_elements[..i],
                         viewport_width_px: ctx.viewport_width_px,
+                        state: ElementState::NONE,
                     })
                 })
         }
@@ -376,7 +398,12 @@ mod tests {
         let outer = el("div");
         let inner = el("section");
         let ancestors = [&outer, &inner];
-        let ctx = ElemCtx { ancestors: &ancestors, prev_elements: &[], viewport_width_px: 0.0 };
+        let ctx = ElemCtx {
+            ancestors: &ancestors,
+            prev_elements: &[],
+            viewport_width_px: 0.0,
+            state: ElementState::NONE,
+        };
         let target = el("b");
         assert!(selector_matches(&first_selector("div b { }"), &target, &ctx));
         assert!(selector_matches(&first_selector("section > b { }"), &target, &ctx));
@@ -402,7 +429,12 @@ mod tests {
         let c2 = el("li");
         let third = el("li");
         let prev = [&c1, &c2];
-        let ctx = ElemCtx { ancestors: &[], prev_elements: &prev, viewport_width_px: 0.0 };
+        let ctx = ElemCtx {
+            ancestors: &[],
+            prev_elements: &prev,
+            viewport_width_px: 0.0,
+            state: ElementState::NONE,
+        };
         assert!(selector_matches(&first_selector("li:nth-child(3) { }"), &third, &ctx));
         assert!(!selector_matches(&first_selector("li:nth-child(2) { }"), &third, &ctx));
         assert!(selector_matches(&first_selector("li:first-child { }"), &c1, &ElemCtx::default()));
@@ -412,11 +444,49 @@ mod tests {
     fn sibling_combinators() {
         let heading = el("h1");
         let prev = [&heading];
-        let ctx = ElemCtx { ancestors: &[], prev_elements: &prev, viewport_width_px: 0.0 };
+        let ctx = ElemCtx {
+            ancestors: &[],
+            prev_elements: &prev,
+            viewport_width_px: 0.0,
+            state: ElementState::NONE,
+        };
         let p = el("p");
         assert!(selector_matches(&first_selector("h1 + p { }"), &p, &ctx));
         assert!(selector_matches(&first_selector("h1 ~ p { }"), &p, &ctx));
         assert!(!selector_matches(&first_selector("h2 + p { }"), &p, &ctx));
+    }
+
+    #[test]
+    fn the_state_pseudo_classes_follow_the_elements_state() {
+        let button = el("button");
+        let hovered = ElemCtx {
+            state: ElementState { hovered: true, ..ElementState::NONE },
+            ..ElemCtx::default()
+        };
+        let idle = ElemCtx::default();
+
+        assert!(
+            selector_matches(&first_selector("button:hover { }"), &button, &hovered),
+            ":hover matches a hovered element"
+        );
+        assert!(
+            !selector_matches(&first_selector("button:hover { }"), &button, &idle),
+            ":hover does not match an idle one"
+        );
+        assert!(
+            selector_matches(&first_selector("button:focus { }"), &button, &ElemCtx {
+                state: ElementState { focused: true, ..ElementState::NONE },
+                ..ElemCtx::default()
+            }),
+            ":focus matches a focused element"
+        );
+        assert!(
+            selector_matches(&first_selector("button:active { }"), &button, &ElemCtx {
+                state: ElementState { active: true, ..ElementState::NONE },
+                ..ElemCtx::default()
+            }),
+            ":active matches a pressed element"
+        );
     }
 
     #[test]

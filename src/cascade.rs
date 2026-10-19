@@ -10,6 +10,8 @@ use mrk_css::css::selector::Selector;
 use mrk_css::css::{Declaration, StyleSheet};
 
 use crate::media::media_applies;
+#[cfg(test)]
+use crate::properties::ElementState;
 use crate::selector::{ElemCtx, Specificity, selector_matches, selector_matches_pseudo, specificity};
 
 /// A flattened style rule: selector, specificity, source order, declarations.
@@ -192,7 +194,12 @@ mod tests {
     fn descendant_rule_needs_ancestor() {
         let outer = el("div");
         let ancestors = [&outer];
-        let ctx = ElemCtx { ancestors: &ancestors, prev_elements: &[], viewport_width_px: 0.0 };
+        let ctx = ElemCtx {
+            ancestors: &ancestors,
+            prev_elements: &[],
+            viewport_width_px: 0.0,
+            state: ElementState::NONE,
+        };
         let el = el("p");
         assert_eq!(winner("div p { color: red; }", &el, &ctx), Some(RED));
         assert_eq!(winner("section p { color: red; }", &el, &ctx), None);
