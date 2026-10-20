@@ -117,6 +117,11 @@ pub struct ComputedStyle {
     /// The element's insets: how far it is offset from its containing
     /// block's edges.
     pub inset: Edges,
+    /// The element's place in the stacking order, or `None` for `auto`.
+    ///
+    /// Only a positioned element takes part in the stacking order, so
+    /// this only matters together with [`Position`].
+    pub z_index: Option<i32>,
     /// The drop shadows under the box, in the order they are painted.
     pub box_shadow: Vec<BoxShadow>,
     /// The group's opacity, `0.0` to `1.0`.
@@ -215,6 +220,7 @@ impl ComputedStyle {
             overflow: Overflow::Visible,
             position: Position::Static,
             inset: Edges::default(),
+            z_index: None,
             box_shadow: Vec::new(),
             opacity: 1.0,
             white_space: WhiteSpace::Normal,
@@ -492,6 +498,13 @@ pub fn apply_declaration(
                 "bottom" => style.inset.bottom = edges.bottom,
                 _ => style.inset.left = edges.left,
             }
+        }
+        "z-index" => {
+            style.z_index = match value {
+                Value::Integer(i) => Some(i.value() as i32),
+                Value::Number(n) => Some(n.value() as i32),
+                _ => None,
+            };
         }
         "overflow" => {
             style.overflow = match keyword(value).as_deref() {
@@ -1073,6 +1086,28 @@ mod tests {
         assert_eq!(style.overflow, Overflow::Visible);
         assert!(!style.overflow.clips());
         assert!(!style.overflow.scrolls());
+    }
+
+    #[test]
+    fn z_index_is_a_level_or_nothing() {
+        // `auto` is the absence of a level: the box is painted with the
+        // flow, in the order it sits in.
+        let sheet = parse_stylesheet("div { z-index: auto; }");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert_eq!(style.z_index, None);
+
+        // A level is an integer, and it may be negative.
+        for (value, want) in [("3", Some(3)), ("0", Some(0)), ("-1", Some(-1))] {
+            let sheet = parse_stylesheet(&format!("div {{ z-index: {value}; }}"));
+            let style =
+                compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+            assert_eq!(style.z_index, want, "{value}");
+        }
+
+        // Unset, the box carries no level.
+        let sheet = parse_stylesheet("");
+        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert_eq!(style.z_index, None);
     }
 
     #[test]
