@@ -15,6 +15,7 @@ use crate::properties::ElementState;
 use crate::selector::{ElemCtx, Specificity, selector_matches, selector_matches_pseudo, specificity};
 
 /// A flattened style rule: selector, specificity, source order, declarations.
+#[derive(Clone, Copy)]
 struct StyleRule<'a> {
     selector: &'a Selector,
     specificity: Specificity,
@@ -114,23 +115,71 @@ fn cascade<'a>(rules: &[StyleRule<'a>]) -> Vec<&'a Declaration> {
     decls.into_iter().map(|d| d.decl).collect()
 }
 
+/// A stylesheet's rules, prepared for matching.
+///
+/// Flattening the sheet — walking its `@media`, `@supports` and `@layer`
+/// blocks, and computing each selector's specificity — depends only on the
+/// sheet and the viewport width, and never on the element. A backend that
+/// resolves a tree of elements prepares the rules once and matches them
+/// per element, rather than rebuilding the rule list for every element.
+pub struct Rules<'a> {
+    rules: Vec<StyleRule<'a>>,
+}
+
+impl<'a> Rules<'a> {
+    /// Flatten `sheet`'s rules for a viewport `viewport_px` wide.
+    pub fn prepare(sheet: &'a StyleSheet, viewport_px: f32) -> Self {
+        Rules { rules: collect_rules(sheet, viewport_px) }
+    }
+
+    /// The declarations that match `el`, in cascade order.
+    ///
+    /// The same list [`matched_declarations`] returns, for a sheet whose
+    /// rules are already prepared.
+    pub fn matched(&self, el: &Element, ctx: &ElemCtx<'_>) -> Vec<&'a Declaration> {
+        let matched: Vec<StyleRule<'a>> = self
+            .rules
+            .iter()
+            .copied()
+            .filter(|r| selector_matches(r.selector, el, ctx))
+            .collect();
+
+        cascade(&matched)
+    }
+
+    /// Like [`matched`](Self::matched), but for `el`'s `::before`/`::after`
+    /// pseudo-element (`which` is `"before"` or `"after"`).
+    pub fn matched_pseudo(
+        &self,
+        el: &Element,
+        ctx: &ElemCtx<'_>,
+        which: &str,
+    ) -> Vec<&'a Declaration> {
+        let matched: Vec<StyleRule<'a>> = self
+            .rules
+            .iter()
+            .copied()
+            .filter(|r| selector_matches_pseudo(r.selector, el, ctx, which))
+            .collect();
+
+        cascade(&matched)
+    }
+}
+
 /// Every declaration that matches `el` under `sheet`, sorted lowest→highest
 /// cascade weight (normal before `!important`, then specificity, then
 /// source order). Folding the list in order gives the winning style, so
 /// the last write wins.
 ///
 /// This is the shared core of style resolution: a backend calls it, then
-/// converts each declaration into its own typed field.
+/// converts each declaration into its own typed field. A backend that
+/// resolves many elements should prepare [`Rules`] once instead.
 pub fn matched_declarations<'a>(
     el: &Element,
     sheet: &'a StyleSheet,
     ctx: &ElemCtx<'_>,
 ) -> Vec<&'a Declaration> {
-    let rules: Vec<StyleRule<'a>> = collect_rules(sheet, ctx.viewport_width_px)
-        .into_iter()
-        .filter(|r| selector_matches(r.selector, el, ctx))
-        .collect();
-    cascade(&rules)
+    Rules::prepare(sheet, ctx.viewport_width_px).matched(el, ctx)
 }
 
 /// Like [`matched_declarations`], but for `el`'s `::before`/`::after`
@@ -141,11 +190,7 @@ pub fn matched_pseudo_declarations<'a>(
     ctx: &ElemCtx<'_>,
     which: &str,
 ) -> Vec<&'a Declaration> {
-    let rules: Vec<StyleRule<'a>> = collect_rules(sheet, ctx.viewport_width_px)
-        .into_iter()
-        .filter(|r| selector_matches_pseudo(r.selector, el, ctx, which))
-        .collect();
-    cascade(&rules)
+    Rules::prepare(sheet, ctx.viewport_width_px).matched_pseudo(el, ctx, which)
 }
 
 #[cfg(test)]
@@ -220,6 +265,47 @@ mod tests {
         let el = el("p");
         let css = "@media screen { p { color: red; } }";
         assert_eq!(winner(css, &el, &ElemCtx::default()), None);
+    }
+
+    #[test]
+    fn the_prepared_rules_match_exactly_as_the_one_shot_does() {
+        let sheet = parse_stylesheet("div { color: blue; } .a { color: red; } p { font-size: 12px; }");
+        let rules = Rules::prepare(&sheet, 0.0);
+
+        let names = |decls: &[&Declaration]| {
+            decls.iter().map(|d| d.name.to_string()).collect::<Vec<_>>()
+        };
+
+        for el in [el("div"), el("div").push_attr(attr("class").value("a")), el("p")] {
+            let ctx = ElemCtx::default();
+            let prepared = rules.matched(&el, &ctx);
+            let one_shot = matched_declarations(&el, &sheet, &ctx);
+
+            assert_eq!(names(&prepared), names(&one_shot), "the same declarations, in the same order");
+        }
+    }
+
+    #[test]
+    fn the_prepared_rules_serve_element_after_element() {
+        let sheet = parse_stylesheet("div { color: red; }");
+        let rules = Rules::prepare(&sheet, 0.0);
+
+        let first = rules.matched(&el("div"), &ElemCtx::default());
+        let second = rules.matched(&el("div"), &ElemCtx::default());
+
+        assert_eq!(first.len(), 1);
+        assert_eq!(first.len(), second.len());
+    }
+
+    #[test]
+    fn a_media_query_gates_the_prepared_rules_by_the_viewport() {
+        let sheet = parse_stylesheet("@media (min-width: 600px) { div { color: red; } }");
+
+        let narrow = Rules::prepare(&sheet, 400.0);
+        let wide = Rules::prepare(&sheet, 800.0);
+
+        assert!(narrow.matched(&el("div"), &ElemCtx::default()).is_empty());
+        assert_eq!(wide.matched(&el("div"), &ElemCtx::default()).len(), 1);
     }
 
     #[test]

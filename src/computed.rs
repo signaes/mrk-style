@@ -297,6 +297,23 @@ pub fn compute_style(
     ctx: &ElemCtx,
     profile: &StyleProfile,
 ) -> ComputedStyle {
+    let decls = crate::matched_declarations(el, sheet, ctx);
+    compute_style_from(el, &decls, parent, ctx, profile)
+}
+
+/// Compute one element's style from declarations that are already matched.
+///
+/// The same as [`compute_style`], for a caller that has matched the
+/// element's declarations itself — a backend that also *reports* on the
+/// declarations it matched would otherwise match them twice, and matching
+/// is the most expensive thing the cascade does.
+pub fn compute_style_from(
+    el: &Element,
+    decls: &[&Declaration],
+    parent: Option<&ComputedStyle>,
+    ctx: &ElemCtx,
+    profile: &StyleProfile,
+) -> ComputedStyle {
     let mut style = ComputedStyle::initial(profile);
 
     if let Some(p) = parent {
@@ -307,7 +324,7 @@ pub fn compute_style(
 
     let viewport_width = profile.scale.units(ctx.viewport_width_px);
 
-    for decl in crate::matched_declarations(el, sheet, ctx) {
+    for decl in decls {
         apply_declaration(&mut style, decl, parent, viewport_width, profile);
     }
 

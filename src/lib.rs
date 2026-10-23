@@ -59,11 +59,11 @@ mod properties;
 mod selector;
 mod values;
 
-pub use cascade::{matched_declarations, matched_pseudo_declarations};
+pub use cascade::{Rules, matched_declarations, matched_pseudo_declarations};
 pub use color::{Rgb8, color_from_value};
 pub use computed::{
     BoxShadow, ComputedStyle, ContentPart, Overflow, apply_declaration, compute_from_decls,
-    compute_pseudo_style, compute_style, parse_content,
+    compute_pseudo_style, compute_style, compute_style_from, parse_content,
 };
 pub use profile::{LenCtx, StyleProfile, UnitScale, expand_edges, resolve_length};
 pub use properties::{
