@@ -13,7 +13,7 @@ use mrk_css::css::{Declaration, StyleSheet, Value};
 use crate::color::{Rgb8, color_from_value};
 use crate::profile::{LenCtx, StyleProfile, expand_edges, resolve_length};
 use crate::properties::{
-    AlignSelf, Position, Visibility,
+    AlignSelf, Position, Transform, Visibility,
     AlignItems, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle, JustifyContent,
     ObjectFit, TextAlign, TextTransform, WhiteSpace,
 };
@@ -122,6 +122,11 @@ pub struct ComputedStyle {
     /// Only a positioned element takes part in the stacking order, so
     /// this only matters together with [`Position`].
     pub z_index: Option<i32>,
+    /// The element's transform: the functions of a `transform`, in order.
+    ///
+    /// Empty when the element is not transformed. The lengths are in the
+    /// profile's units, like every other length here.
+    pub transform: Vec<Transform>,
     /// The drop shadows under the box, in the order they are painted.
     pub box_shadow: Vec<BoxShadow>,
     /// The group's opacity, `0.0` to `1.0`.
@@ -221,6 +226,7 @@ impl ComputedStyle {
             position: Position::Static,
             inset: Edges::default(),
             z_index: None,
+            transform: Vec::new(),
             box_shadow: Vec::new(),
             opacity: 1.0,
             white_space: WhiteSpace::Normal,
@@ -522,6 +528,9 @@ pub fn apply_declaration(
                 Value::Number(n) => Some(n.value() as i32),
                 _ => None,
             };
+        }
+        "transform" => {
+            style.transform = transform_functions(value, &lctx);
         }
         "overflow" => {
             style.overflow = match keyword(value).as_deref() {
@@ -908,6 +917,59 @@ fn apply_border(style: &mut ComputedStyle, value: &Value, edge: Option<&str>, lc
     }
 }
 
+/// The transform functions of a `transform` value, with their lengths
+/// resolved.
+///
+/// A transform is a *list* of functions, and each one is a value of its
+/// own. A function the medium cannot honour — a 3-D one, a length in a
+/// unit it does not know — is dropped, and the rest of the list still
+/// applies.
+fn transform_functions(value: &Value, lctx: &LenCtx) -> Vec<Transform> {
+    use mrk_css::css::values::TransformFunction;
+
+    let functions: Vec<TransformFunction> = match value {
+        Value::Transform(f) => vec![*f],
+        Value::List(items) => items
+            .iter()
+            .filter_map(|item| match item {
+                Value::Transform(f) => Some(*f),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+
+    functions
+        .into_iter()
+        .filter_map(|function| resolve_transform(function, lctx))
+        .collect()
+}
+
+/// One transform function, with its lengths in the profile's units.
+fn resolve_transform(
+    function: mrk_css::css::values::TransformFunction,
+    lctx: &LenCtx,
+) -> Option<Transform> {
+    use mrk_css::css::values::TransformFunction;
+
+    let len = |l: mrk_css::css::values::Length| resolve_length(&Value::Length(l), lctx);
+
+    Some(match function {
+        TransformFunction::Translate(x, y) => Transform::Translate(len(x)?, len(y)?),
+        TransformFunction::TranslateX(x) => Transform::TranslateX(len(x)?),
+        TransformFunction::TranslateY(y) => Transform::TranslateY(len(y)?),
+        TransformFunction::Scale(x, y) => Transform::Scale(x, y),
+        TransformFunction::ScaleX(x) => Transform::ScaleX(x),
+        TransformFunction::ScaleY(y) => Transform::ScaleY(y),
+        TransformFunction::Rotate(a) => Transform::Rotate(a.to_degrees()),
+        TransformFunction::Skew(x, y) => Transform::Skew(x.to_degrees(), y.to_degrees()),
+        TransformFunction::SkewX(x) => Transform::SkewX(x.to_degrees()),
+        TransformFunction::SkewY(y) => Transform::SkewY(y.to_degrees()),
+        // The 3-D functions have no meaning in a 2-D medium.
+        _ => return None,
+    })
+}
+
 /// A piece of a `content:` value in a page-margin box.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContentPart {
@@ -1125,6 +1187,43 @@ mod tests {
         let sheet = parse_stylesheet("");
         let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
         assert_eq!(style.z_index, None);
+    }
+
+    #[test]
+    fn a_transform_is_a_list_of_functions() {
+        // A transform is a list of functions, and each one is a value of
+        // its own.
+        let sheet = parse_stylesheet("div { transform: translate(10px, 20px) rotate(45deg) scale(1.5); }");
+        let style =
+            compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+
+        assert_eq!(style.transform.len(), 3);
+        assert_eq!(style.transform[0], Transform::Translate(10.0, 20.0));
+        assert_eq!(style.transform[1], Transform::Rotate(45.0));
+        assert_eq!(style.transform[2], Transform::Scale(1.5, 1.5));
+    }
+
+    #[test]
+    fn no_transform_is_an_empty_list() {
+        // `none` is no transform at all, and neither is an unset property.
+        for css in ["div { transform: none; }", "div {}"] {
+            let sheet = parse_stylesheet(css);
+            let style =
+                compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+            assert!(style.transform.is_empty(), "{css}");
+        }
+    }
+
+    #[test]
+    fn a_transform_is_not_inherited() {
+        // A transform belongs to the element it is on: a child of a
+        // rotated box is not rotated with it.
+        let sheet = parse_stylesheet("div { transform: rotate(45deg); }");
+        let parent = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        assert_eq!(parent.transform.len(), 1);
+
+        let child = compute_style(&el("span"), &sheet, Some(&parent), &ElemCtx::default(), &terminal_profile());
+        assert!(child.transform.is_empty());
     }
 
     #[test]

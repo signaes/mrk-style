@@ -192,11 +192,60 @@ pub enum Visibility {
     /// The element is not painted, but it still takes up its space.
     Hidden,
 }
-
 impl Visibility {
     /// True when the element is painted.
     pub fn is_visible(self) -> bool {
         matches!(self, Visibility::Visible)
+    }
+}
+
+/// One function of a `transform`, with its lengths in the medium's units.
+///
+/// A transform is a *list* of functions, applied left to right. The 3-D
+/// functions are not here: a 2-D medium has no depth to project them
+/// onto, so they are dropped rather than half-honoured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Transform {
+    /// `translate(x, y)`.
+    Translate(f32, f32),
+    /// `translateX(x)`.
+    TranslateX(f32),
+    /// `translateY(y)`.
+    TranslateY(f32),
+    /// `scale(x, y)`.
+    Scale(f32, f32),
+    /// `scaleX(x)`.
+    ScaleX(f32),
+    /// `scaleY(y)`.
+    ScaleY(f32),
+    /// `rotate(a)`, in degrees.
+    Rotate(f32),
+    /// `skew(x, y)`, in degrees.
+    Skew(f32, f32),
+    /// `skewX(x)`, in degrees.
+    SkewX(f32),
+    /// `skewY(y)`, in degrees.
+    SkewY(f32),
+}
+
+impl Transform {
+    /// Whether the function leaves the element where it is.
+    ///
+    /// A transform of `none` — or of nothing at all — is not a transform,
+    /// and a medium that can skip the work should.
+    pub fn is_identity(&self) -> bool {
+        match self {
+            Transform::Translate(x, y) => *x == 0.0 && *y == 0.0,
+            Transform::TranslateX(x) => *x == 0.0,
+            Transform::TranslateY(y) => *y == 0.0,
+            Transform::Scale(x, y) => *x == 1.0 && *y == 1.0,
+            Transform::ScaleX(x) => *x == 1.0,
+            Transform::ScaleY(y) => *y == 1.0,
+            Transform::Rotate(a) => *a == 0.0,
+            Transform::Skew(x, y) => *x == 0.0 && *y == 0.0,
+            Transform::SkewX(x) => *x == 0.0,
+            Transform::SkewY(y) => *y == 0.0,
+        }
     }
 }
 
