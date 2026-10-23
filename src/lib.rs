@@ -63,7 +63,7 @@ pub use cascade::{Rules, matched_declarations, matched_pseudo_declarations};
 pub use color::{Rgb8, color_from_value};
 pub use computed::{
     BoxShadow, ComputedStyle, ContentPart, Overflow, apply_declaration, compute_from_decls,
-    compute_pseudo_style, compute_style, compute_style_from, parse_content,
+    compute_pseudo_style, compute_style, compute_style_from, moves_a_box, parse_content,
 };
 pub use profile::{LenCtx, StyleProfile, UnitScale, expand_edges, resolve_length};
 pub use properties::{

@@ -323,6 +323,20 @@ impl ComputedStyle {
     }
 }
 
+/// Whether a change between these two styles can move a box.
+///
+/// The layout reads the box and text properties; the paint reads the
+/// rest. A change in a paint property alone cannot move anything, so a
+/// backend that only has to repaint does not have to lay the page out
+/// again.
+///
+/// The answer is conservative: everything the layout reads is compared,
+/// and a property added later is treated as moving a box until it says
+/// otherwise.
+pub fn moves_a_box(before: &ComputedStyle, after: &ComputedStyle) -> bool {
+    before.without_paint() != after.without_paint()
+}
+
 /// Compute one element's style: the medium's initial values, then
 /// inheritance, then the medium's user-agent defaults, then the matched
 /// declarations in cascade order (the last write wins).
