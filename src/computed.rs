@@ -291,6 +291,36 @@ impl ComputedStyle {
         self.cursor = parent.cursor.clone();
         self.white_space = parent.white_space;
     }
+
+    /// This style with the paint taken out of it.
+    ///
+    /// The paint properties — the colours, the shadow, the opacity, the
+    /// transform — are read by the painter and by nothing else, so a
+    /// change in them alone cannot move a box. What is left is what the
+    /// layout reads.
+    ///
+    /// Everything else is compared. A property added later is treated as
+    /// moving a box until it says otherwise, so a layout that was not
+    /// needed is cheap and one that was needed but skipped is a bug.
+    pub fn without_paint(&self) -> ComputedStyle {
+        let mut style = self.clone();
+
+        style.color = None;
+        style.background = None;
+        style.underline = false;
+        style.dim = false;
+        style.visibility = Visibility::Visible;
+        style.cursor = None;
+        style.z_index = None;
+        style.transform = Vec::new();
+        style.box_shadow = Vec::new();
+        style.opacity = 1.0;
+        style.border_color = None;
+        style.border_style = BorderStyle::None;
+        style.border_radius = Dimension::Length(0.0);
+
+        style
+    }
 }
 
 /// Compute one element's style: the medium's initial values, then
@@ -1226,9 +1256,46 @@ mod tests {
         assert!(child.transform.is_empty());
     }
 
+
     #[test]
-    fn a_box_shadow_reads_its_parts() {
-        let sheet = parse_stylesheet("div { box-shadow: 2px 4px 6px 1px rgba(0, 0, 0, 0.5); }");
+    fn the_paint_does_not_change_a_style_without_it() {
+        // The colours, the shadow, the opacity and the transform are read
+        // by the painter and by nothing else: a change in them cannot
+        // move a box.
+        let sheet = parse_stylesheet(
+            "div { color: red; background: blue; opacity: 0.5; box-shadow: 1px 1px 2px black; }",
+        );
+        let style =
+            compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+
+        let plain = style.without_paint();
+        assert_eq!(plain.color, None);
+        assert_eq!(plain.background, None);
+        assert_eq!(plain.opacity, 1.0);
+        assert!(plain.box_shadow.is_empty());
+
+        // And a change in any of them leaves the style the same.
+        let mut other = style.clone();
+        other.color = Some(Rgb8::new(0, 255, 0));
+        other.opacity = 0.25;
+        other.transform = vec![crate::properties::Transform::Rotate(45.0)];
+        assert_eq!(other.without_paint(), plain);
+    }
+
+    #[test]
+    fn a_change_in_the_layout_shows_without_the_paint() {
+        // Everything else is compared: a width is not paint.
+        let sheet = parse_stylesheet("div { width: 10px; }");
+        let style =
+            compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+
+        let mut wider = style.clone();
+        wider.width = crate::properties::Dimension::Length(20.0);
+        assert_ne!(wider.without_paint(), style.without_paint());
+    }
+
+    #[test]
+    fn a_box_shadow_reads_its_parts() {        let sheet = parse_stylesheet("div { box-shadow: 2px 4px 6px 1px rgba(0, 0, 0, 0.5); }");
         let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
         assert_eq!(style.box_shadow.len(), 1);
         let shadow = style.box_shadow[0];
