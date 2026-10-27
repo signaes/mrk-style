@@ -13,9 +13,9 @@ use mrk_css::css::{Declaration, StyleSheet, Value};
 use crate::color::{Rgb8, color_from_value};
 use crate::profile::{LenCtx, StyleProfile, expand_edges, resolve_length};
 use crate::properties::{
-    AlignSelf, Position, Transform, Visibility,
-    AlignItems, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle, JustifyContent,
-    ObjectFit, TextAlign, TextTransform, WhiteSpace,
+    AlignItems, AlignSelf, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle,
+    JustifyContent, ObjectFit, Position, TextAlign, TextTransform, Transform, Visibility,
+    WhiteSpace,
 };
 use crate::selector::ElemCtx;
 use crate::values::{Edges, first_family, keyword};
@@ -617,7 +617,12 @@ pub fn apply_declaration(
         },
         "margin" => expand_margin(style, value, &lctx),
         "margin-top" => set(&mut style.margin.top, lp(value)),
-        "margin-right" => set_auto(&mut style.margin.right, &mut style.margin_auto.1, value, &lp),
+        "margin-right" => set_auto(
+            &mut style.margin.right,
+            &mut style.margin_auto.1,
+            value,
+            &lp,
+        ),
         "margin-bottom" => set(&mut style.margin.bottom, lp(value)),
         "margin-left" => set_auto(&mut style.margin.left, &mut style.margin_auto.0, value, &lp),
         "padding" => expand_edges(value, &lctx, &mut style.padding),
@@ -786,12 +791,7 @@ fn set(slot: &mut f32, value: Option<f32>) {
 
 /// Write a margin edge, tracking `auto` separately from its zeroed
 /// length.
-fn set_auto(
-    slot: &mut f32,
-    auto: &mut bool,
-    value: &Value,
-    lp: &impl Fn(&Value) -> Option<f32>,
-) {
+fn set_auto(slot: &mut f32, auto: &mut bool, value: &Value, lp: &impl Fn(&Value) -> Option<f32>) {
     if keyword(value).as_deref() == Some("auto") {
         *auto = true;
         *slot = 0.0;
@@ -1141,7 +1141,11 @@ mod tests {
 
     #[test]
     fn author_declarations_win_over_ua_defaults() {
-        let page = compute_el("h1", "h1 { font-size: 30pt; display: flex; }", &page_profile());
+        let page = compute_el(
+            "h1",
+            "h1 { font-size: 30pt; display: flex; }",
+            &page_profile(),
+        );
 
         assert_eq!(page.font_size, 30.0);
         assert_eq!(page.display, Display::Flex);
@@ -1154,9 +1158,17 @@ mod tests {
 
     #[test]
     fn text_properties_inherit_and_carry_cell_attributes() {
-        let sheet = parse_stylesheet("h1 { color: red; text-align: center; } a { text-decoration: underline; }");
+        let sheet = parse_stylesheet(
+            "h1 { color: red; text-align: center; } a { text-decoration: underline; }",
+        );
         let parent_node = el("h1");
-        let parent = compute_style(&parent_node, &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let parent = compute_style(
+            &parent_node,
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
 
         let child_node = el("a");
         let child = compute_style(
@@ -1180,11 +1192,23 @@ mod tests {
         // A medium's default can be turned off: that is what `none` is for.
         let sheet = parse_stylesheet("a { text-decoration: none; }");
         let node = el("a");
-        let style = compute_style(&node, &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &node,
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert!(!style.underline);
 
         let sheet = parse_stylesheet("a { text-decoration: underline; }");
-        let style = compute_style(&node, &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &node,
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert!(style.underline);
     }
 
@@ -1198,14 +1222,25 @@ mod tests {
         ];
         for (keyword, want) in cases {
             let sheet = parse_stylesheet(&format!("div {{ overflow: {keyword}; }}"));
-            let style =
-                compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+            let style = compute_style(
+                &el("div"),
+                &sheet,
+                None,
+                &ElemCtx::default(),
+                &terminal_profile(),
+            );
             assert_eq!(style.overflow, want, "{keyword}");
         }
 
         // Unset, the content spills out.
         let sheet = parse_stylesheet("");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert_eq!(style.overflow, Overflow::Visible);
         assert!(!style.overflow.clips());
         assert!(!style.overflow.scrolls());
@@ -1216,20 +1251,37 @@ mod tests {
         // `auto` is the absence of a level: the box is painted with the
         // flow, in the order it sits in.
         let sheet = parse_stylesheet("div { z-index: auto; }");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert_eq!(style.z_index, None);
 
         // A level is an integer, and it may be negative.
         for (value, want) in [("3", Some(3)), ("0", Some(0)), ("-1", Some(-1))] {
             let sheet = parse_stylesheet(&format!("div {{ z-index: {value}; }}"));
-            let style =
-                compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+            let style = compute_style(
+                &el("div"),
+                &sheet,
+                None,
+                &ElemCtx::default(),
+                &terminal_profile(),
+            );
             assert_eq!(style.z_index, want, "{value}");
         }
 
         // Unset, the box carries no level.
         let sheet = parse_stylesheet("");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert_eq!(style.z_index, None);
     }
 
@@ -1237,9 +1289,15 @@ mod tests {
     fn a_transform_is_a_list_of_functions() {
         // A transform is a list of functions, and each one is a value of
         // its own.
-        let sheet = parse_stylesheet("div { transform: translate(10px, 20px) rotate(45deg) scale(1.5); }");
-        let style =
-            compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let sheet =
+            parse_stylesheet("div { transform: translate(10px, 20px) rotate(45deg) scale(1.5); }");
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
 
         assert_eq!(style.transform.len(), 3);
         assert_eq!(style.transform[0], Transform::Translate(10.0, 20.0));
@@ -1252,8 +1310,13 @@ mod tests {
         // `none` is no transform at all, and neither is an unset property.
         for css in ["div { transform: none; }", "div {}"] {
             let sheet = parse_stylesheet(css);
-            let style =
-                compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+            let style = compute_style(
+                &el("div"),
+                &sheet,
+                None,
+                &ElemCtx::default(),
+                &terminal_profile(),
+            );
             assert!(style.transform.is_empty(), "{css}");
         }
     }
@@ -1263,13 +1326,24 @@ mod tests {
         // A transform belongs to the element it is on: a child of a
         // rotated box is not rotated with it.
         let sheet = parse_stylesheet("div { transform: rotate(45deg); }");
-        let parent = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let parent = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert_eq!(parent.transform.len(), 1);
 
-        let child = compute_style(&el("span"), &sheet, Some(&parent), &ElemCtx::default(), &terminal_profile());
+        let child = compute_style(
+            &el("span"),
+            &sheet,
+            Some(&parent),
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert!(child.transform.is_empty());
     }
-
 
     #[test]
     fn the_paint_does_not_change_a_style_without_it() {
@@ -1279,8 +1353,13 @@ mod tests {
         let sheet = parse_stylesheet(
             "div { color: red; background: blue; opacity: 0.5; box-shadow: 1px 1px 2px black; }",
         );
-        let style =
-            compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
 
         let plain = style.without_paint();
         assert_eq!(plain.color, None);
@@ -1300,8 +1379,13 @@ mod tests {
     fn a_change_in_the_layout_shows_without_the_paint() {
         // Everything else is compared: a width is not paint.
         let sheet = parse_stylesheet("div { width: 10px; }");
-        let style =
-            compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
 
         let mut wider = style.clone();
         wider.width = crate::properties::Dimension::Length(20.0);
@@ -1309,42 +1393,82 @@ mod tests {
     }
 
     #[test]
-    fn a_box_shadow_reads_its_parts() {        let sheet = parse_stylesheet("div { box-shadow: 2px 4px 6px 1px rgba(0, 0, 0, 0.5); }");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+    fn a_box_shadow_reads_its_parts() {
+        let sheet = parse_stylesheet("div { box-shadow: 2px 4px 6px 1px rgba(0, 0, 0, 0.5); }");
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert_eq!(style.box_shadow.len(), 1);
         let shadow = style.box_shadow[0];
         assert_eq!(shadow.offset, (2.0, 4.0));
         assert_eq!(shadow.blur, 6.0);
         assert_eq!(shadow.spread, 1.0);
         assert_eq!(shadow.color, Some(Rgb8::new(0, 0, 0)));
-        assert!((shadow.alpha - 0.5).abs() < 1e-6, "the alpha travels beside the colour");
+        assert!(
+            (shadow.alpha - 0.5).abs() < 1e-6,
+            "the alpha travels beside the colour"
+        );
         assert!(!shadow.inset);
     }
 
     #[test]
     fn a_box_shadow_needs_an_offset() {
         let sheet = parse_stylesheet("div { box-shadow: none; }");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert!(style.box_shadow.is_empty());
     }
 
     #[test]
     fn opacity_is_a_number_between_zero_and_one() {
         let sheet = parse_stylesheet("div { opacity: 0.5; }");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert_eq!(style.opacity, 0.5);
 
         // A percentage is a fraction of opaque.
         let sheet = parse_stylesheet("div { opacity: 40%; }");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert!((style.opacity - 0.4).abs() < 1e-6);
 
         // Out of range is clamped, and unset is opaque.
         let sheet = parse_stylesheet("div { opacity: 3; }");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert_eq!(style.opacity, 1.0);
         let sheet = parse_stylesheet("");
-        let style = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let style = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         assert_eq!(style.opacity, 1.0);
     }
 
@@ -1353,7 +1477,13 @@ mod tests {
         // The children are composited into the group's layer, so the
         // group's own opacity is the only one that applies.
         let sheet = parse_stylesheet("div { opacity: 0.5; }");
-        let parent = compute_style(&el("div"), &sheet, None, &ElemCtx::default(), &terminal_profile());
+        let parent = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
         let child = compute_style(
             &el("span"),
             &sheet,
@@ -1375,7 +1505,10 @@ mod tests {
         assert_eq!(FontStyle::Italic.with_italic(false), FontStyle::Normal);
 
         // `font-weight: normal` on a slanted face keeps the slant.
-        let s = compute("div { font-style: italic; font-weight: normal; }", &terminal_profile());
+        let s = compute(
+            "div { font-style: italic; font-weight: normal; }",
+            &terminal_profile(),
+        );
         assert_eq!(s.font_style, FontStyle::Italic);
     }
 
@@ -1385,7 +1518,10 @@ mod tests {
 
         // 12px is 9pt but still 12 CSS pixels.
         assert_eq!(compute(css, &page_profile()).padding, Edges::uniform(9.0));
-        assert_eq!(compute(css, &terminal_profile()).padding, Edges::uniform(12.0));
+        assert_eq!(
+            compute(css, &terminal_profile()).padding,
+            Edges::uniform(12.0)
+        );
 
         // Box percentages stay a dimension: the width is not known yet.
         assert_eq!(compute(css, &page_profile()).width, Dimension::Percent(0.5));
@@ -1433,7 +1569,10 @@ mod tests {
     #[test]
     fn viewport_units_need_a_height_axis() {
         let node = el("div");
-        let ctx = ElemCtx { viewport_width_px: 600.0, ..ElemCtx::default() };
+        let ctx = ElemCtx {
+            viewport_width_px: 600.0,
+            ..ElemCtx::default()
+        };
 
         let sheet = parse_stylesheet("div { width: 50vw; height: 50vh; }");
         let page = compute_style(&node, &sheet, None, &ctx, &page_profile());
@@ -1463,13 +1602,11 @@ mod tests {
         use mrk_css::css::at_rules::RuleOrAtRule;
 
         for item in parse_stylesheet(css).items() {
-
             if let RuleOrAtRule::Rule(rule) = item
                 && let Some(d) = rule.declarations.iter().find(|d| d.name == property)
             {
                 return d.value.clone();
             }
-
         }
 
         panic!("property {property} not found in {css}");

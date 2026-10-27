@@ -10,8 +10,8 @@
 //! user-agent defaults, the initial values it starts from, and the
 //! geometry viewport units resolve against — is a [`StyleProfile`].
 
-use mrk_css::css::values::LengthUnit;
 use mrk_css::css::Value;
+use mrk_css::css::values::LengthUnit;
 
 use crate::computed::ComputedStyle;
 use crate::values::Edges;
@@ -33,11 +33,17 @@ pub struct UnitScale {
 
 impl UnitScale {
     /// Points (72 to the inch) — a printed page.
-    pub const PT: UnitScale = UnitScale { units_per_px: 0.75, root_font_size: 12.0 };
+    pub const PT: UnitScale = UnitScale {
+        units_per_px: 0.75,
+        root_font_size: 12.0,
+    };
 
     /// CSS pixels — a screen surface, or a terminal measured in CSS px
     /// before its layout pass rounds lengths to whole cells.
-    pub const PX: UnitScale = UnitScale { units_per_px: 1.0, root_font_size: 16.0 };
+    pub const PX: UnitScale = UnitScale {
+        units_per_px: 1.0,
+        root_font_size: 16.0,
+    };
 
     /// Units per point: `1.0` when measuring in points, `4/3` when
     /// measuring in CSS pixels (96 px to the inch).
@@ -122,7 +128,9 @@ impl<'a> LenCtx<'a> {
         LenCtx {
             profile,
             font_size,
-            parent_size: parent.map(|p| p.font_size).unwrap_or(profile.scale.root_font_size),
+            parent_size: parent
+                .map(|p| p.font_size)
+                .unwrap_or(profile.scale.root_font_size),
             viewport_width,
         }
     }
@@ -184,15 +192,39 @@ pub fn resolve_length(value: &Value, lctx: &LenCtx) -> Option<f32> {
 /// unit simply leaves that edge out of the expansion.
 pub fn expand_edges(value: &Value, lctx: &LenCtx, edges: &mut Edges) {
     let values: Vec<f32> = match value {
-        Value::List(items) => items.iter().filter_map(|v| resolve_length(v, lctx)).collect(),
+        Value::List(items) => items
+            .iter()
+            .filter_map(|v| resolve_length(v, lctx))
+            .collect(),
         v => resolve_length(v, lctx).into_iter().collect(),
     };
 
     match values.as_slice() {
         [all] => *edges = Edges::uniform(*all),
-        [v, h] => *edges = Edges { top: *v, right: *h, bottom: *v, left: *h },
-        [t, h, b] => *edges = Edges { top: *t, right: *h, bottom: *b, left: *h },
-        [t, r, b, l] => *edges = Edges { top: *t, right: *r, bottom: *b, left: *l },
+        [v, h] => {
+            *edges = Edges {
+                top: *v,
+                right: *h,
+                bottom: *v,
+                left: *h,
+            }
+        }
+        [t, h, b] => {
+            *edges = Edges {
+                top: *t,
+                right: *h,
+                bottom: *b,
+                left: *h,
+            }
+        }
+        [t, r, b, l] => {
+            *edges = Edges {
+                top: *t,
+                right: *r,
+                bottom: *b,
+                left: *l,
+            }
+        }
         _ => {}
     }
 }
@@ -200,8 +232,8 @@ pub fn expand_edges(value: &Value, lctx: &LenCtx, edges: &mut Edges) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mrk_css::css::parse::parse_stylesheet;
     use mrk_css::css::Value;
+    use mrk_css::css::parse::parse_stylesheet;
 
     /// The medium is what turns one authored value into two numbers.
     fn lctx<'a>(profile: &'a StyleProfile, font_size: f32) -> LenCtx<'a> {
@@ -212,13 +244,11 @@ mod tests {
         use mrk_css::css::at_rules::RuleOrAtRule;
 
         for item in parse_stylesheet(css).items() {
-
             if let RuleOrAtRule::Rule(rule) = item
                 && let Some(d) = rule.declarations.iter().find(|d| d.name == property)
             {
                 return d.value.clone();
             }
-
         }
 
         panic!("property {property} not found in {css}");
@@ -261,7 +291,10 @@ mod tests {
         assert_eq!(resolve_length(&em, &page), Some(48.0));
         // 2rem is 24pt on a page, 32px on a screen: the same physical size.
         assert_eq!(resolve_length(&rem, &page), Some(24.0));
-        assert_eq!(resolve_length(&rem, &lctx(&screen_profile, 16.0)), Some(32.0));
+        assert_eq!(
+            resolve_length(&rem, &lctx(&screen_profile, 16.0)),
+            Some(32.0)
+        );
     }
 
     #[test]
@@ -322,11 +355,32 @@ mod tests {
 
         for (css, expected) in [
             ("p { x: 4px; }", Edges::uniform(4.0)),
-            ("p { x: 4px 8px; }", Edges { top: 4.0, right: 8.0, bottom: 4.0, left: 8.0 }),
-            ("p { x: 4px 8px 12px; }", Edges { top: 4.0, right: 8.0, bottom: 12.0, left: 8.0 }),
+            (
+                "p { x: 4px 8px; }",
+                Edges {
+                    top: 4.0,
+                    right: 8.0,
+                    bottom: 4.0,
+                    left: 8.0,
+                },
+            ),
+            (
+                "p { x: 4px 8px 12px; }",
+                Edges {
+                    top: 4.0,
+                    right: 8.0,
+                    bottom: 12.0,
+                    left: 8.0,
+                },
+            ),
             (
                 "p { x: 1px 2px 3px 4px; }",
-                Edges { top: 1.0, right: 2.0, bottom: 3.0, left: 4.0 },
+                Edges {
+                    top: 1.0,
+                    right: 2.0,
+                    bottom: 3.0,
+                    left: 4.0,
+                },
             ),
         ] {
             let mut edges = Edges::default();

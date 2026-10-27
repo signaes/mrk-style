@@ -23,7 +23,9 @@ pub(crate) fn media_applies(query: &str, viewport_px: f32) -> bool {
 
         while let Some(i) = rest.find(feature) {
             rest = &rest[i + feature.len()..];
-            let Some(colon) = rest.find(':') else { continue };
+            let Some(colon) = rest.find(':') else {
+                continue;
+            };
             let after = rest[colon + 1..].trim_start();
             let num: String = after
                 .chars()
@@ -32,7 +34,11 @@ pub(crate) fn media_applies(query: &str, viewport_px: f32) -> bool {
             let Ok(n) = num.parse::<f32>() else { continue };
             // Assume px (the only sane unit in media queries here).
 
-            let applies = if want_lte { viewport_px <= n } else { viewport_px >= n };
+            let applies = if want_lte {
+                viewport_px <= n
+            } else {
+                viewport_px >= n
+            };
 
             if !applies {
                 return false;
@@ -40,7 +46,6 @@ pub(crate) fn media_applies(query: &str, viewport_px: f32) -> bool {
 
             rest = after;
         }
-
     }
 
     true
@@ -66,8 +71,14 @@ mod tests {
 
     #[test]
     fn several_conditions_all_hold() {
-        assert!(media_applies("(min-width: 600px) and (max-width: 900px)", 800.0));
-        assert!(!media_applies("(min-width: 600px) and (max-width: 700px)", 800.0));
+        assert!(media_applies(
+            "(min-width: 600px) and (max-width: 900px)",
+            800.0
+        ));
+        assert!(!media_applies(
+            "(min-width: 600px) and (max-width: 700px)",
+            800.0
+        ));
     }
 
     #[test]

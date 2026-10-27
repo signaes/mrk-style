@@ -21,7 +21,12 @@ pub struct Edges {
 impl Edges {
     /// All four edges set to the same value.
     pub fn uniform(v: f32) -> Self {
-        Edges { top: v, right: v, bottom: v, left: v }
+        Edges {
+            top: v,
+            right: v,
+            bottom: v,
+            left: v,
+        }
     }
 
     /// Combined left and right edges.
@@ -39,12 +44,10 @@ impl Edges {
 ///
 /// Identifiers arrive as `Value::Identifier` from the mrk-css parser.
 pub fn keyword(value: &Value) -> Option<String> {
-
     match value {
         Value::Identifier(i) => Some(i.to_string()),
         _ => None,
     }
-
 }
 
 /// First usable family name from a `font-family` list. The mrk-css
@@ -52,10 +55,15 @@ pub fn keyword(value: &Value) -> Option<String> {
 /// stripped.
 pub fn first_family(value: &Value) -> Option<String> {
     let clean = |s: &str| {
-        let s = s.trim().trim_matches(|c| c == ',' || c == '\'' || c == '"' || c == ' ');
+        let s = s
+            .trim()
+            .trim_matches(|c| c == ',' || c == '\'' || c == '"' || c == ' ');
 
-        if s.is_empty() { None } else { Some(s.to_string()) }
-
+        if s.is_empty() {
+            None
+        } else {
+            Some(s.to_string())
+        }
     };
 
     match value {
@@ -68,7 +76,6 @@ pub fn first_family(value: &Value) -> Option<String> {
         }),
         _ => None,
     }
-
 }
 
 #[cfg(test)]
@@ -81,13 +88,14 @@ mod tests {
         let sheet = parse_stylesheet(css);
 
         for item in sheet.items() {
-
             if let RuleOrAtRule::Rule(rule) = item
-                && let Some(d) = rule.declarations.iter().find(|d| d.name.as_ref() == property)
+                && let Some(d) = rule
+                    .declarations
+                    .iter()
+                    .find(|d| d.name.as_ref() == property)
             {
                 return d.value.clone();
             }
-
         }
 
         panic!("property {property} not found in {css}");
@@ -98,18 +106,32 @@ mod tests {
         let e = Edges::uniform(4.0);
         assert_eq!(e.horizontal(), 8.0);
         assert_eq!(e.vertical(), 8.0);
-        assert_eq!(Edges::default(), Edges { top: 0.0, right: 0.0, bottom: 0.0, left: 0.0 });
+        assert_eq!(
+            Edges::default(),
+            Edges {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0
+            }
+        );
     }
 
     #[test]
     fn keyword_reads_identifiers() {
-        assert_eq!(keyword(&Value::Identifier("block".into())), Some("block".to_string()));
+        assert_eq!(
+            keyword(&Value::Identifier("block".into())),
+            Some("block".to_string())
+        );
         assert_eq!(keyword(&Value::List(vec![])), None);
     }
 
     #[test]
     fn first_family_from_a_list() {
-        let v = declared_value("a { font-family: \"Fira Sans\", sans-serif; }", "font-family");
+        let v = declared_value(
+            "a { font-family: \"Fira Sans\", sans-serif; }",
+            "font-family",
+        );
         assert_eq!(first_family(&v), Some("Fira Sans".to_string()));
     }
 

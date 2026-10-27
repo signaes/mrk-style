@@ -12,7 +12,6 @@ pub type Specificity = (u32, u32, u32);
 /// `b` counts classes, attributes, and pseudo-classes, and `c` counts
 /// type selectors and pseudo-elements.
 pub fn specificity(sel: &Selector) -> Specificity {
-
     match sel {
         Selector::Universal => (0, 0, 0),
         Selector::Type(_) => (0, 0, 1),
@@ -23,9 +22,10 @@ pub fn specificity(sel: &Selector) -> Specificity {
             PseudoSelector::Element(_) => (0, 0, 1),
             _ => (0, 1, 0),
         },
-        Selector::Compound(parts) => parts.iter().map(specificity).fold((0, 0, 0), |a, b| {
-            (a.0 + b.0, a.1 + b.1, a.2 + b.2)
-        }),
+        Selector::Compound(parts) => parts
+            .iter()
+            .map(specificity)
+            .fold((0, 0, 0), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2)),
         Selector::Descendant(a, b)
         | Selector::Child(a, b)
         | Selector::Sibling(a, b)
@@ -36,7 +36,6 @@ pub fn specificity(sel: &Selector) -> Specificity {
         }
         Selector::NestingRef | Selector::Raw(_) => (0, 0, 0),
     }
-
 }
 
 /// Return the value of element attribute `key` (case-insensitively), or
@@ -105,7 +104,6 @@ fn nth_matches(expr: &str, n: u32) -> bool {
     }
 
     if let Some(pos) = e.find('n') {
-
         let a: i64 = match &e[..pos] {
             "" | "+" => 1,
             "-" => -1,
@@ -134,10 +132,19 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
         Selector::Type(name) => el.name.eq_ignore_ascii_case(name),
         Selector::Class(c) => has_class(el, c),
         Selector::Id(id) => attr(el, "id") == Some(id.as_ref()),
-        Selector::AttributeBare(name) => attr(el, name).is_some()
-            || el.attributes.iter().any(|a| a.key.eq_ignore_ascii_case(name)),
-        Selector::Attribute { name, op, value, .. } => {
-            let Some(actual) = attr(el, name) else { return false };
+        Selector::AttributeBare(name) => {
+            attr(el, name).is_some()
+                || el
+                    .attributes
+                    .iter()
+                    .any(|a| a.key.eq_ignore_ascii_case(name))
+        }
+        Selector::Attribute {
+            name, op, value, ..
+        } => {
+            let Some(actual) = attr(el, name) else {
+                return false;
+            };
             use mrk_css::css::selector::AttrOp::*;
 
             match op {
@@ -147,11 +154,9 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                 Contains => actual.contains(value.as_ref()),
                 Includes => actual.split_whitespace().any(|w| w == value.as_ref()),
                 DashMatch => {
-                    actual == value.as_ref()
-                        || actual.starts_with(&format!("{}-", value.as_ref()))
+                    actual == value.as_ref() || actual.starts_with(&format!("{}-", value.as_ref()))
                 }
             }
-
         }
         Selector::Pseudo(p) => match p {
             PseudoSelector::Class(name) => match name.as_ref() {
@@ -168,80 +173,91 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                 // context, never element selectors.
                 _ => false,
             },
-            PseudoSelector::Function { name, args } => {
-
-                match (name.as_ref(), args.first()) {
-                    ("nth-child", Some(mrk_css::css::selector::SelectorArg::AnPlusB(expr))) => {
-                        nth_matches(expr, ctx.nth_index())
-                    }
-                    ("nth-of-type", Some(mrk_css::css::selector::SelectorArg::AnPlusB(expr))) => {
-                        let same_name =
-                            ctx.prev_elements.iter().filter(|s| s.name == el.name).count();
-                        nth_matches(expr, same_name as u32 + 1)
-                    }
-                    _ => false,
+            PseudoSelector::Function { name, args } => match (name.as_ref(), args.first()) {
+                ("nth-child", Some(mrk_css::css::selector::SelectorArg::AnPlusB(expr))) => {
+                    nth_matches(expr, ctx.nth_index())
                 }
-
-            }
+                ("nth-of-type", Some(mrk_css::css::selector::SelectorArg::AnPlusB(expr))) => {
+                    let same_name = ctx
+                        .prev_elements
+                        .iter()
+                        .filter(|s| s.name == el.name)
+                        .count();
+                    nth_matches(expr, same_name as u32 + 1)
+                }
+                _ => false,
+            },
             // :not() / pseudo-elements: unsupported in v1.
             _ => false,
         },
-        Selector::Compound(parts) => {
-            parts.iter().all(|p| selector_matches(p, el, ctx))
-        }
+        Selector::Compound(parts) => parts.iter().all(|p| selector_matches(p, el, ctx)),
         Selector::Descendant(ancestor, target) => {
-
             if !selector_matches(target, el, ctx) {
                 return false;
             }
 
             (0..ancestors.len()).any(|i| {
-                selector_matches(ancestor, ancestors[i], &ElemCtx {
-                    ancestors: &ancestors[..i],
-                    prev_elements: &[],
-                    viewport_width_px: ctx.viewport_width_px,
-                    state: ElementState::NONE,
-                })
+                selector_matches(
+                    ancestor,
+                    ancestors[i],
+                    &ElemCtx {
+                        ancestors: &ancestors[..i],
+                        prev_elements: &[],
+                        viewport_width_px: ctx.viewport_width_px,
+                        state: ElementState::NONE,
+                    },
+                )
             })
         }
         Selector::Child(parent, target) => {
             selector_matches(target, el, ctx)
                 && match ancestors.last() {
-                    Some(p) => selector_matches(parent, p, &ElemCtx {
-                        ancestors: &ancestors[..ancestors.len() - 1],
-                        prev_elements: &[],
-                        viewport_width_px: ctx.viewport_width_px,
-                        state: ElementState::NONE,
-                    }),
+                    Some(p) => selector_matches(
+                        parent,
+                        p,
+                        &ElemCtx {
+                            ancestors: &ancestors[..ancestors.len() - 1],
+                            prev_elements: &[],
+                            viewport_width_px: ctx.viewport_width_px,
+                            state: ElementState::NONE,
+                        },
+                    ),
                     None => false,
                 }
         }
         Selector::Sibling(sibling, target) => {
             selector_matches(target, el, ctx)
                 && match ctx.prev_elements.last() {
-                    Some(prev) => selector_matches(sibling, prev, &ElemCtx {
-                        ancestors,
-                        prev_elements: &ctx.prev_elements[..ctx.prev_elements.len() - 1],
-                        viewport_width_px: ctx.viewport_width_px,
-                        state: ElementState::NONE,
-                    }),
+                    Some(prev) => selector_matches(
+                        sibling,
+                        prev,
+                        &ElemCtx {
+                            ancestors,
+                            prev_elements: &ctx.prev_elements[..ctx.prev_elements.len() - 1],
+                            viewport_width_px: ctx.viewport_width_px,
+                            state: ElementState::NONE,
+                        },
+                    ),
                     None => false,
                 }
         }
         Selector::GeneralSibling(sibling, target) => {
             selector_matches(target, el, ctx)
                 && ctx.prev_elements.iter().enumerate().any(|(i, prev)| {
-                    selector_matches(sibling, prev, &ElemCtx {
-                        ancestors,
-                        prev_elements: &ctx.prev_elements[..i],
-                        viewport_width_px: ctx.viewport_width_px,
-                        state: ElementState::NONE,
-                    })
+                    selector_matches(
+                        sibling,
+                        prev,
+                        &ElemCtx {
+                            ancestors,
+                            prev_elements: &ctx.prev_elements[..i],
+                            viewport_width_px: ctx.viewport_width_px,
+                            state: ElementState::NONE,
+                        },
+                    )
                 })
         }
         Selector::NestingRef | Selector::Raw(_) => false,
     }
-
 }
 
 /// Does `sel` match `el`'s `::which` pseudo-element (`before`/`after`)?
@@ -250,12 +266,7 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
 /// `PseudoSelector::Element(which)`; that component is consumed instead
 /// of matched (pseudo-elements have no DOM node). Ancestor/sibling
 /// subselectors are matched with the regular [`selector_matches`].
-pub fn selector_matches_pseudo(
-    sel: &Selector,
-    el: &Element,
-    ctx: &ElemCtx,
-    which: &str,
-) -> bool {
+pub fn selector_matches_pseudo(sel: &Selector, el: &Element, ctx: &ElemCtx, which: &str) -> bool {
     let ancestors = ctx.ancestors;
 
     match sel {
@@ -263,78 +274,88 @@ pub fn selector_matches_pseudo(
             let mut pseudo_seen = false;
 
             for part in parts {
-
                 match part {
                     Selector::Pseudo(PseudoSelector::Element(name)) => {
-
                         if name.as_ref() == which {
                             pseudo_seen = true;
                         } else {
-
                             return false; // a different pseudo-element
                         }
                     }
                     _ if selector_matches(part, el, ctx) => {}
                     _ => return false,
                 }
-
             }
 
             pseudo_seen
         }
         Selector::Descendant(ancestor, target) => {
-
             if !selector_matches_pseudo(target, el, ctx, which) {
                 return false;
             }
 
             (0..ancestors.len()).any(|i| {
-                selector_matches(ancestor, ancestors[i], &ElemCtx {
-                    ancestors: &ancestors[..i],
-                    prev_elements: &[],
-                    viewport_width_px: ctx.viewport_width_px,
-                    state: ElementState::NONE,
-                })
+                selector_matches(
+                    ancestor,
+                    ancestors[i],
+                    &ElemCtx {
+                        ancestors: &ancestors[..i],
+                        prev_elements: &[],
+                        viewport_width_px: ctx.viewport_width_px,
+                        state: ElementState::NONE,
+                    },
+                )
             })
         }
         Selector::Child(parent, target) => {
             selector_matches_pseudo(target, el, ctx, which)
                 && match ancestors.last() {
-                    Some(p) => selector_matches(parent, p, &ElemCtx {
-                        ancestors: &ancestors[..ancestors.len() - 1],
-                        prev_elements: &[],
-                        viewport_width_px: ctx.viewport_width_px,
-                        state: ElementState::NONE,
-                    }),
+                    Some(p) => selector_matches(
+                        parent,
+                        p,
+                        &ElemCtx {
+                            ancestors: &ancestors[..ancestors.len() - 1],
+                            prev_elements: &[],
+                            viewport_width_px: ctx.viewport_width_px,
+                            state: ElementState::NONE,
+                        },
+                    ),
                     None => false,
                 }
         }
         Selector::Sibling(sibling, target) => {
             selector_matches_pseudo(target, el, ctx, which)
                 && match ctx.prev_elements.last() {
-                    Some(prev) => selector_matches(sibling, prev, &ElemCtx {
-                        ancestors,
-                        prev_elements: &ctx.prev_elements[..ctx.prev_elements.len() - 1],
-                        viewport_width_px: ctx.viewport_width_px,
-                        state: ElementState::NONE,
-                    }),
+                    Some(prev) => selector_matches(
+                        sibling,
+                        prev,
+                        &ElemCtx {
+                            ancestors,
+                            prev_elements: &ctx.prev_elements[..ctx.prev_elements.len() - 1],
+                            viewport_width_px: ctx.viewport_width_px,
+                            state: ElementState::NONE,
+                        },
+                    ),
                     None => false,
                 }
         }
         Selector::GeneralSibling(sibling, target) => {
             selector_matches_pseudo(target, el, ctx, which)
                 && ctx.prev_elements.iter().enumerate().any(|(i, prev)| {
-                    selector_matches(sibling, prev, &ElemCtx {
-                        ancestors,
-                        prev_elements: &ctx.prev_elements[..i],
-                        viewport_width_px: ctx.viewport_width_px,
-                        state: ElementState::NONE,
-                    })
+                    selector_matches(
+                        sibling,
+                        prev,
+                        &ElemCtx {
+                            ancestors,
+                            prev_elements: &ctx.prev_elements[..i],
+                            viewport_width_px: ctx.viewport_width_px,
+                            state: ElementState::NONE,
+                        },
+                    )
                 })
         }
         _ => false,
     }
-
 }
 
 #[cfg(test)]
@@ -348,11 +369,9 @@ mod tests {
         let sheet = parse_stylesheet(css);
 
         for item in sheet.items() {
-
             if let RuleOrAtRule::Rule(rule) = item {
                 return rule.selectors[0].clone();
             }
-
         }
 
         panic!("no selector in {css}");
@@ -376,11 +395,19 @@ mod tests {
 
         let noted = el("p").push_attr(attr("class").value("note big"));
         assert!(selector_matches(&first_selector(".note { }"), &noted, &ctx));
-        assert!(!selector_matches(&first_selector(".small { }"), &noted, &ctx));
+        assert!(!selector_matches(
+            &first_selector(".small { }"),
+            &noted,
+            &ctx
+        ));
 
         let hero = el("p").push_attr(attr("id").value("hero"));
         assert!(selector_matches(&first_selector("#hero { }"), &hero, &ctx));
-        assert!(!selector_matches(&first_selector("#other { }"), &hero, &ctx));
+        assert!(!selector_matches(
+            &first_selector("#other { }"),
+            &hero,
+            &ctx
+        ));
     }
 
     #[test]
@@ -388,9 +415,21 @@ mod tests {
         let ctx = ElemCtx::default();
         let a = el("a").push_attr(attr("href").value("https://example.com"));
         assert!(selector_matches(&first_selector("[href] { }"), &a, &ctx));
-        assert!(selector_matches(&first_selector("[href^=\"https\"] { }"), &a, &ctx));
-        assert!(selector_matches(&first_selector("[href$=\"com\"] { }"), &a, &ctx));
-        assert!(!selector_matches(&first_selector("[href=\"nope\"] { }"), &a, &ctx));
+        assert!(selector_matches(
+            &first_selector("[href^=\"https\"] { }"),
+            &a,
+            &ctx
+        ));
+        assert!(selector_matches(
+            &first_selector("[href$=\"com\"] { }"),
+            &a,
+            &ctx
+        ));
+        assert!(!selector_matches(
+            &first_selector("[href=\"nope\"] { }"),
+            &a,
+            &ctx
+        ));
     }
 
     #[test]
@@ -405,9 +444,21 @@ mod tests {
             state: ElementState::NONE,
         };
         let target = el("b");
-        assert!(selector_matches(&first_selector("div b { }"), &target, &ctx));
-        assert!(selector_matches(&first_selector("section > b { }"), &target, &ctx));
-        assert!(!selector_matches(&first_selector("div > b { }"), &target, &ctx));
+        assert!(selector_matches(
+            &first_selector("div b { }"),
+            &target,
+            &ctx
+        ));
+        assert!(selector_matches(
+            &first_selector("section > b { }"),
+            &target,
+            &ctx
+        ));
+        assert!(!selector_matches(
+            &first_selector("div > b { }"),
+            &target,
+            &ctx
+        ));
     }
 
     #[test]
@@ -435,9 +486,21 @@ mod tests {
             viewport_width_px: 0.0,
             state: ElementState::NONE,
         };
-        assert!(selector_matches(&first_selector("li:nth-child(3) { }"), &third, &ctx));
-        assert!(!selector_matches(&first_selector("li:nth-child(2) { }"), &third, &ctx));
-        assert!(selector_matches(&first_selector("li:first-child { }"), &c1, &ElemCtx::default()));
+        assert!(selector_matches(
+            &first_selector("li:nth-child(3) { }"),
+            &third,
+            &ctx
+        ));
+        assert!(!selector_matches(
+            &first_selector("li:nth-child(2) { }"),
+            &third,
+            &ctx
+        ));
+        assert!(selector_matches(
+            &first_selector("li:first-child { }"),
+            &c1,
+            &ElemCtx::default()
+        ));
     }
 
     #[test]
@@ -460,7 +523,10 @@ mod tests {
     fn the_state_pseudo_classes_follow_the_elements_state() {
         let button = el("button");
         let hovered = ElemCtx {
-            state: ElementState { hovered: true, ..ElementState::NONE },
+            state: ElementState {
+                hovered: true,
+                ..ElementState::NONE
+            },
             ..ElemCtx::default()
         };
         let idle = ElemCtx::default();
@@ -474,17 +540,31 @@ mod tests {
             ":hover does not match an idle one"
         );
         assert!(
-            selector_matches(&first_selector("button:focus { }"), &button, &ElemCtx {
-                state: ElementState { focused: true, ..ElementState::NONE },
-                ..ElemCtx::default()
-            }),
+            selector_matches(
+                &first_selector("button:focus { }"),
+                &button,
+                &ElemCtx {
+                    state: ElementState {
+                        focused: true,
+                        ..ElementState::NONE
+                    },
+                    ..ElemCtx::default()
+                }
+            ),
             ":focus matches a focused element"
         );
         assert!(
-            selector_matches(&first_selector("button:active { }"), &button, &ElemCtx {
-                state: ElementState { active: true, ..ElementState::NONE },
-                ..ElemCtx::default()
-            }),
+            selector_matches(
+                &first_selector("button:active { }"),
+                &button,
+                &ElemCtx {
+                    state: ElementState {
+                        active: true,
+                        ..ElementState::NONE
+                    },
+                    ..ElemCtx::default()
+                }
+            ),
             ":active matches a pressed element"
         );
     }

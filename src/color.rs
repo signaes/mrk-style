@@ -52,13 +52,11 @@ mod tests {
         let sheet = parse_stylesheet(css);
 
         for item in sheet.items() {
-
             if let mrk_css::css::at_rules::RuleOrAtRule::Rule(rule) = item
                 && let Some(d) = rule.declarations.iter().find(|d| d.name == property)
             {
                 return d.value.clone();
             }
-
         }
 
         panic!("property {property} not found in {css}");
@@ -67,7 +65,14 @@ mod tests {
     #[test]
     fn hex_color() {
         let v = declared_value("a { color: #3366ff; }", "color");
-        assert_eq!(color_from_value(&v), Some(Rgb8 { r: 0x33, g: 0x66, b: 0xff }));
+        assert_eq!(
+            color_from_value(&v),
+            Some(Rgb8 {
+                r: 0x33,
+                g: 0x66,
+                b: 0xff
+            })
+        );
     }
 
     #[test]
