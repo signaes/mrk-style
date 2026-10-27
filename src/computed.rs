@@ -92,6 +92,12 @@ pub struct ComputedStyle {
     pub letter_spacing: f32,
     /// Case transformation of the element's text.
     pub text_transform: TextTransform,
+    /// `word-break: break-all` — allow breaks inside words. Inherited.
+    pub word_break_all: bool,
+    /// `table-layout: fixed` — the columns are sized by the table, not
+    /// by their contents. Not inherited: it is the table's own way of
+    /// laying out, not a thing a cell passes on.
+    pub table_layout_fixed: bool,
     /// Foreground colour, or `None` for the medium's own default.
     pub color: Option<Rgb8>,
     /// Background colour, or `None` for transparent.
@@ -216,6 +222,8 @@ impl ComputedStyle {
             text_align: TextAlign::Left,
             letter_spacing: 0.0,
             text_transform: TextTransform::None,
+            word_break_all: false,
+            table_layout_fixed: false,
             color: None,
             background: None,
             underline: false,
@@ -281,6 +289,7 @@ impl ComputedStyle {
         self.text_align = parent.text_align;
         self.letter_spacing = parent.letter_spacing;
         self.text_transform = parent.text_transform;
+        self.word_break_all = parent.word_break_all;
         self.color = parent.color;
         self.line_height = parent.line_height;
         self.widows = parent.widows;
@@ -527,6 +536,12 @@ pub fn apply_declaration(
                 Some("capitalize") => TextTransform::Capitalize,
                 _ => TextTransform::None,
             };
+        }
+        "word-break" => {
+            style.word_break_all = matches!(keyword(value).as_deref(), Some("break-all"));
+        }
+        "table-layout" => {
+            style.table_layout_fixed = matches!(keyword(value).as_deref(), Some("fixed"));
         }
         "color" => {
             if let Some(c) = color_from_value(value) {
@@ -1210,6 +1225,105 @@ mod tests {
             &terminal_profile(),
         );
         assert!(style.underline);
+    }
+
+    #[test]
+    fn word_break_all_breaks_inside_a_word() {
+        // `break-all` lets a line break anywhere; the default breaks
+        // only at the spaces.
+        let sheet = parse_stylesheet("p { word-break: break-all; }");
+        let style = compute_style(
+            &el("p"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert!(style.word_break_all);
+
+        // Unset, the words stay whole.
+        let sheet = parse_stylesheet("");
+        let style = compute_style(
+            &el("p"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert!(!style.word_break_all);
+    }
+
+    #[test]
+    fn word_break_is_inherited() {
+        // A word broken inside its own box is broken the same way in
+        // the text that runs inside it.
+        let sheet = parse_stylesheet("p { word-break: break-all; }");
+        let parent = compute_style(
+            &el("p"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert!(parent.word_break_all);
+
+        let child = compute_style(
+            &el("span"),
+            &sheet,
+            Some(&parent),
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert!(child.word_break_all);
+    }
+
+    #[test]
+    fn table_layout_fixed_is_the_tables_own_way_of_laying_out() {
+        // A fixed table is sized by its columns, not by its contents.
+        let sheet = parse_stylesheet("table { table-layout: fixed; }");
+        let style = compute_style(
+            &el("table"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert!(style.table_layout_fixed);
+
+        // Unset, the table sizes itself to its contents.
+        let sheet = parse_stylesheet("");
+        let style = compute_style(
+            &el("table"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert!(!style.table_layout_fixed);
+    }
+
+    #[test]
+    fn table_layout_is_not_inherited() {
+        // The layout is the table's own: a cell inside a fixed table is
+        // not itself a fixed table.
+        let sheet = parse_stylesheet("table { table-layout: fixed; }");
+        let parent = compute_style(
+            &el("table"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert!(parent.table_layout_fixed);
+
+        let child = compute_style(
+            &el("td"),
+            &sheet,
+            Some(&parent),
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert!(!child.table_layout_fixed);
     }
 
     #[test]
