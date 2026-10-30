@@ -3,6 +3,7 @@
 use mrk::{AttributeType, Element};
 use mrk_css::css::selector::{PseudoSelector, Selector};
 
+use crate::media::{ColorScheme, MotionPreference};
 use crate::properties::ElementState;
 
 /// Selector specificity `(id, class+attribute+pseudo-class, type)`.
@@ -76,6 +77,12 @@ pub struct ElemCtx<'a> {
     /// A medium that has no interaction — a page, a terminal — leaves it
     /// as [`ElementState::NONE`], and the state rules simply never match.
     pub state: ElementState,
+    /// The viewer's preferred color scheme, for
+    /// `@media (prefers-color-scheme: …)`.
+    pub color_scheme: ColorScheme,
+    /// The viewer's motion preference, for
+    /// `@media (prefers-reduced-motion: …)`.
+    pub motion: MotionPreference,
 }
 
 impl ElemCtx<'_> {
@@ -203,8 +210,8 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                     &ElemCtx {
                         ancestors: &ancestors[..i],
                         prev_elements: &[],
-                        viewport_width_px: ctx.viewport_width_px,
                         state: ElementState::NONE,
+                        ..*ctx
                     },
                 )
             })
@@ -218,8 +225,8 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                         &ElemCtx {
                             ancestors: &ancestors[..ancestors.len() - 1],
                             prev_elements: &[],
-                            viewport_width_px: ctx.viewport_width_px,
                             state: ElementState::NONE,
+                            ..*ctx
                         },
                     ),
                     None => false,
@@ -234,8 +241,8 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                         &ElemCtx {
                             ancestors,
                             prev_elements: &ctx.prev_elements[..ctx.prev_elements.len() - 1],
-                            viewport_width_px: ctx.viewport_width_px,
                             state: ElementState::NONE,
+                            ..*ctx
                         },
                     ),
                     None => false,
@@ -250,8 +257,8 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                         &ElemCtx {
                             ancestors,
                             prev_elements: &ctx.prev_elements[..i],
-                            viewport_width_px: ctx.viewport_width_px,
                             state: ElementState::NONE,
+                            ..*ctx
                         },
                     )
                 })
@@ -301,8 +308,8 @@ pub fn selector_matches_pseudo(sel: &Selector, el: &Element, ctx: &ElemCtx, whic
                     &ElemCtx {
                         ancestors: &ancestors[..i],
                         prev_elements: &[],
-                        viewport_width_px: ctx.viewport_width_px,
                         state: ElementState::NONE,
+                        ..*ctx
                     },
                 )
             })
@@ -316,8 +323,8 @@ pub fn selector_matches_pseudo(sel: &Selector, el: &Element, ctx: &ElemCtx, whic
                         &ElemCtx {
                             ancestors: &ancestors[..ancestors.len() - 1],
                             prev_elements: &[],
-                            viewport_width_px: ctx.viewport_width_px,
                             state: ElementState::NONE,
+                            ..*ctx
                         },
                     ),
                     None => false,
@@ -332,8 +339,8 @@ pub fn selector_matches_pseudo(sel: &Selector, el: &Element, ctx: &ElemCtx, whic
                         &ElemCtx {
                             ancestors,
                             prev_elements: &ctx.prev_elements[..ctx.prev_elements.len() - 1],
-                            viewport_width_px: ctx.viewport_width_px,
                             state: ElementState::NONE,
+                            ..*ctx
                         },
                     ),
                     None => false,
@@ -348,8 +355,8 @@ pub fn selector_matches_pseudo(sel: &Selector, el: &Element, ctx: &ElemCtx, whic
                         &ElemCtx {
                             ancestors,
                             prev_elements: &ctx.prev_elements[..i],
-                            viewport_width_px: ctx.viewport_width_px,
                             state: ElementState::NONE,
+                            ..*ctx
                         },
                     )
                 })
@@ -442,6 +449,7 @@ mod tests {
             prev_elements: &[],
             viewport_width_px: 0.0,
             state: ElementState::NONE,
+            ..ElemCtx::default()
         };
         let target = el("b");
         assert!(selector_matches(
@@ -485,6 +493,7 @@ mod tests {
             prev_elements: &prev,
             viewport_width_px: 0.0,
             state: ElementState::NONE,
+            ..ElemCtx::default()
         };
         assert!(selector_matches(
             &first_selector("li:nth-child(3) { }"),
@@ -512,6 +521,7 @@ mod tests {
             prev_elements: &prev,
             viewport_width_px: 0.0,
             state: ElementState::NONE,
+            ..ElemCtx::default()
         };
         let p = el("p");
         assert!(selector_matches(&first_selector("h1 + p { }"), &p, &ctx));

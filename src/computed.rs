@@ -356,7 +356,9 @@ pub fn compute_style(
     ctx: &ElemCtx,
     profile: &StyleProfile,
 ) -> ComputedStyle {
-    let decls = crate::matched_declarations(el, sheet, ctx);
+    let env = profile.media_env(ctx);
+    let decls = crate::Rules::prepare(sheet, &env).matched(el, ctx);
+
     compute_style_from(el, &decls, parent, ctx, profile)
 }
 
@@ -401,7 +403,8 @@ pub fn compute_pseudo_style(
     which: &str,
     profile: &StyleProfile,
 ) -> Option<ComputedStyle> {
-    let decls = crate::matched_pseudo_declarations(el, sheet, ctx, which);
+    let env = profile.media_env(ctx);
+    let decls = crate::Rules::prepare(sheet, &env).matched_pseudo(el, ctx, which);
 
     if decls.is_empty() {
         return None;
@@ -1082,6 +1085,7 @@ pub fn parse_content(value: &Value) -> Vec<ContentPart> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::media::MediaType;
     use crate::profile::UnitScale;
     use mrk::el;
     use mrk_css::css::parse::parse_stylesheet;
@@ -1089,6 +1093,7 @@ mod tests {
     /// A page-like profile: points, black ink, `align-items: start`.
     fn page_profile() -> StyleProfile {
         StyleProfile {
+            media_type: MediaType::Print,
             scale: UnitScale::PT,
             vh_factor: Some(1.414),
             ex_units: false,
@@ -1111,6 +1116,7 @@ mod tests {
     /// A terminal-like profile: CSS pixels, medium defaults unset.
     fn terminal_profile() -> StyleProfile {
         StyleProfile {
+            media_type: MediaType::Screen,
             scale: UnitScale::PX,
             vh_factor: None,
             ex_units: true,

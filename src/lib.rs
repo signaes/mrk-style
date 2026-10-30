@@ -19,9 +19,10 @@
 //! use mrk_css::css::parse::parse_stylesheet;
 //!
 //! // A terminal-like profile: CSS pixels, no medium-specific defaults.
-//! use mrk_style::{ComputedStyle, ElemCtx, StyleProfile, UnitScale, compute_style};
+//! use mrk_style::{ComputedStyle, ElemCtx, MediaType, StyleProfile, UnitScale, compute_style};
 //!
 //! const PROFILE: StyleProfile = StyleProfile {
+//!     media_type: MediaType::Screen,
 //!     scale: UnitScale::PX,
 //!     vh_factor: None,
 //!     ex_units: true,
@@ -44,6 +45,14 @@
 //! assert_eq!(style.color, Some(mrk_style::Rgb8::new(255, 0, 0)));
 //! ```
 //!
+//! `@media` queries are evaluated against a [`MediaEnv`]: the profile
+//! declares the medium ([`MediaType::Screen`] or [`MediaType::Print`]),
+//! while the [`ElemCtx`] supplies the viewport width and the viewer's
+//! preferences ([`ColorScheme`], [`MotionPreference`]). Renderers that
+//! call [`matched_declarations`] directly are treated as `screen`; use
+//! [`Rules::prepare`] with an explicit environment to render any other
+//! medium.
+//!
 //! [`matched_declarations`] stays available on its own for the rare
 //! caller that wants the ordered declaration list instead — a printer
 //! inspecting `@page` rules, or a preprocessor walking the cascade.
@@ -65,6 +74,7 @@ pub use computed::{
     BoxShadow, ComputedStyle, ContentPart, Overflow, apply_declaration, compute_from_decls,
     compute_pseudo_style, compute_style, compute_style_from, moves_a_box, parse_content,
 };
+pub use media::{ColorScheme, MediaEnv, MediaType, MotionPreference};
 pub use profile::{LenCtx, StyleProfile, UnitScale, expand_edges, resolve_length};
 pub use properties::{
     AlignItems, AlignSelf, BorderStyle, Break, Dimension, Display, ElementState, FlexDirection,

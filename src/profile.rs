@@ -14,6 +14,7 @@ use mrk_css::css::Value;
 use mrk_css::css::values::LengthUnit;
 
 use crate::computed::ComputedStyle;
+use crate::media::MediaType;
 use crate::values::Edges;
 
 /// The unit system a renderer resolves CSS lengths into.
@@ -69,6 +70,7 @@ impl UnitScale {
 ///
 /// ```ignore
 /// const PROFILE: StyleProfile = StyleProfile {
+///     media_type: MediaType::Print,
 ///     scale: UnitScale::PT,
 ///     vh_factor: Some(1.414),
 ///     ex_units: false,
@@ -80,6 +82,9 @@ impl UnitScale {
 /// [`compute_style`]: crate::compute_style
 #[derive(Debug, Clone, Copy)]
 pub struct StyleProfile {
+    /// The medium this profile renders, which decides whether `@media
+    /// screen` and `@media print` apply.
+    pub media_type: MediaType,
     /// The unit system every resolved length is expressed in.
     pub scale: UnitScale,
     /// `1vh` as a multiple of the viewport width, for media whose height
@@ -256,6 +261,7 @@ mod tests {
 
     fn profile(scale: UnitScale) -> StyleProfile {
         StyleProfile {
+            media_type: MediaType::Screen,
             scale,
             vh_factor: None,
             ex_units: false,

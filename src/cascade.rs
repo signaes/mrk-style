@@ -9,7 +9,7 @@ use mrk_css::css::at_rules::RuleOrAtRule;
 use mrk_css::css::selector::Selector;
 use mrk_css::css::{Declaration, StyleSheet};
 
-use crate::media::media_applies;
+use crate::media::{MediaEnv, media_applies};
 #[cfg(test)]
 use crate::properties::ElementState;
 use crate::selector::{
@@ -37,56 +37,58 @@ struct WeightedDecl<'a> {
 
 /// Iterate the stylesheet's rules in source order (top level plus rules
 /// nested inside `@media`/`@supports`/`@layer`).
-fn collect_rules(sheet: &StyleSheet, viewport_px: f32) -> Vec<StyleRule<'_>> {
+///
+/// Nesting is walked recursively, so `@media` inside `@media` — a
+/// screen block holding a color-scheme block, say — evaluates both.
+fn collect_rules<'a>(sheet: &'a StyleSheet, env: &MediaEnv) -> Vec<StyleRule<'a>> {
     let mut rules = Vec::new();
     let mut order = 0;
 
-    for item in sheet.items() {
+    collect_items(sheet.items(), env, &mut rules, &mut order);
+
+    rules
+}
+
+fn collect_items<'a>(
+    items: &'a [RuleOrAtRule],
+    env: &MediaEnv,
+    rules: &mut Vec<StyleRule<'a>>,
+    order: &mut usize,
+) {
+    for item in items {
         match item {
             RuleOrAtRule::Rule(rule) => {
-                for sel in &rule.selectors {
+                for selector in &rule.selectors {
                     rules.push(StyleRule {
-                        selector: sel,
-                        specificity: specificity(sel),
-                        order,
+                        selector,
+                        specificity: specificity(selector),
+                        order: *order,
                         declarations: &rule.declarations,
                     });
-                    order += 1;
+                    *order += 1;
                 }
             }
             RuleOrAtRule::AtRule(at) => {
-                use mrk_css::css::AtRule;
+                let nested = nested_items(at, env);
 
-                let nested: &[RuleOrAtRule] = match at {
-                    AtRule::Media { query, rules } => {
-                        if media_applies(query, viewport_px) {
-                            rules
-                        } else {
-                            &[]
-                        }
-                    }
-                    AtRule::Supports { rules, .. } | AtRule::Layer { rules, .. } => rules,
-                    _ => &[],
-                };
-
-                for item in nested {
-                    if let RuleOrAtRule::Rule(rule) = item {
-                        for sel in &rule.selectors {
-                            rules.push(StyleRule {
-                                selector: sel,
-                                specificity: specificity(sel),
-                                order,
-                                declarations: &rule.declarations,
-                            });
-                            order += 1;
-                        }
-                    }
+                if let Some(nested) = nested {
+                    collect_items(nested, env, rules, order);
                 }
             }
         }
     }
+}
 
-    rules
+/// The rules a conditional at-rule contributes, or `None` when it
+/// contributes nothing.
+fn nested_items<'a>(at: &'a mrk_css::css::AtRule, env: &MediaEnv) -> Option<&'a [RuleOrAtRule]> {
+    use mrk_css::css::AtRule;
+
+    match at {
+        AtRule::Media { query, rules } => media_applies(query, env).then_some(rules.as_slice()),
+        AtRule::Supports { rules, .. } | AtRule::Layer { rules, .. } => Some(rules.as_slice()),
+        _ => None,
+    }
 }
 
 /// Sort matched rules' declarations by cascade weight and flatten them.
@@ -114,18 +116,19 @@ fn cascade<'a>(rules: &[StyleRule<'a>]) -> Vec<&'a Declaration> {
 ///
 /// Flattening the sheet — walking its `@media`, `@supports` and `@layer`
 /// blocks, and computing each selector's specificity — depends only on the
-/// sheet and the viewport width, and never on the element. A backend that
-/// resolves a tree of elements prepares the rules once and matches them
-/// per element, rather than rebuilding the rule list for every element.
+/// sheet and the media environment, and never on the element. A backend
+/// that resolves a tree of elements prepares the rules once and matches
+/// them per element, rather than rebuilding the rule list for every
+/// element.
 pub struct Rules<'a> {
     rules: Vec<StyleRule<'a>>,
 }
 
 impl<'a> Rules<'a> {
-    /// Flatten `sheet`'s rules for a viewport `viewport_px` wide.
-    pub fn prepare(sheet: &'a StyleSheet, viewport_px: f32) -> Self {
+    /// Flatten `sheet`'s rules for the environment `env`.
+    pub fn prepare(sheet: &'a StyleSheet, env: &MediaEnv) -> Self {
         Rules {
-            rules: collect_rules(sheet, viewport_px),
+            rules: collect_rules(sheet, env),
         }
     }
 
@@ -171,12 +174,15 @@ impl<'a> Rules<'a> {
 /// This is the shared core of style resolution: a backend calls it, then
 /// converts each declaration into its own typed field. A backend that
 /// resolves many elements should prepare [`Rules`] once instead.
+///
+/// The medium is assumed to be `screen`; a caller rendering a different
+/// medium prepares [`Rules`] with its own [`MediaEnv`].
 pub fn matched_declarations<'a>(
     el: &Element,
     sheet: &'a StyleSheet,
     ctx: &ElemCtx<'_>,
 ) -> Vec<&'a Declaration> {
-    Rules::prepare(sheet, ctx.viewport_width_px).matched(el, ctx)
+    Rules::prepare(sheet, &MediaEnv::from(ctx)).matched(el, ctx)
 }
 
 /// Like [`matched_declarations`], but for `el`'s `::before`/`::after`
@@ -187,7 +193,7 @@ pub fn matched_pseudo_declarations<'a>(
     ctx: &ElemCtx<'_>,
     which: &str,
 ) -> Vec<&'a Declaration> {
-    Rules::prepare(sheet, ctx.viewport_width_px).matched_pseudo(el, ctx, which)
+    Rules::prepare(sheet, &MediaEnv::from(ctx)).matched_pseudo(el, ctx, which)
 }
 
 #[cfg(test)]
@@ -198,13 +204,38 @@ mod tests {
 
     use crate::color::Rgb8;
     use crate::color::color_from_value;
+    use crate::media::{ColorScheme, MediaType, MotionPreference};
 
     const RED: Rgb8 = Rgb8 { r: 255, g: 0, b: 0 };
     const BLUE: Rgb8 = Rgb8 { r: 0, g: 0, b: 255 };
 
+    const SCREEN: MediaEnv = MediaEnv::screen(0.0);
+    const SCREEN_LIGHT: MediaEnv = MediaEnv::new(
+        MediaType::Screen,
+        0.0,
+        ColorScheme::Light,
+        MotionPreference::NoPreference,
+    );
+    const PRINT: MediaEnv = MediaEnv::new(
+        MediaType::Print,
+        0.0,
+        ColorScheme::Dark,
+        MotionPreference::NoPreference,
+    );
+
     fn winner(css: &str, el: &Element, ctx: &ElemCtx) -> Option<Rgb8> {
         let sheet = parse_stylesheet(css);
         matched_declarations(el, &sheet, ctx)
+            .iter()
+            .rev()
+            .find(|d| d.name.as_ref() == "color")
+            .and_then(|d| color_from_value(&d.value))
+    }
+
+    fn winner_in(css: &str, el: &Element, env: &MediaEnv) -> Option<Rgb8> {
+        let sheet = parse_stylesheet(css);
+        Rules::prepare(&sheet, env)
+            .matched(el, &ElemCtx::default())
             .iter()
             .rev()
             .find(|d| d.name.as_ref() == "color")
@@ -259,6 +290,7 @@ mod tests {
             prev_elements: &[],
             viewport_width_px: 0.0,
             state: ElementState::NONE,
+            ..ElemCtx::default()
         };
         let el = el("p");
         assert_eq!(winner("div p { color: red; }", &el, &ctx), Some(RED));
@@ -282,17 +314,129 @@ mod tests {
     }
 
     #[test]
-    fn screen_media_does_not_apply() {
+    fn screen_media_applies_on_screen() {
         let el = el("p");
         let css = "@media screen { p { color: red; } }";
-        assert_eq!(winner(css, &el, &ElemCtx::default()), None);
+        assert_eq!(winner(css, &el, &ElemCtx::default()), Some(RED));
+    }
+
+    /// One row of the cascade-level acceptance table: a stylesheet, the
+    /// media environment, and the color that must win.
+    struct CascadeCase {
+        /// The behavior this row pins, shown on failure.
+        why: &'static str,
+        /// The stylesheet under test.
+        css: &'static str,
+        /// The environment it is evaluated in.
+        env: MediaEnv,
+        /// The winning color, or `None` when no rule applies.
+        color: Option<Rgb8>,
+    }
+
+    fn check_cascade(cases: &[CascadeCase]) {
+        let element = el("p");
+
+        for case in cases {
+            assert_eq!(
+                winner_in(case.css, &element, &case.env),
+                case.color,
+                "{}: {:?}",
+                case.why,
+                case.css
+            );
+        }
+    }
+
+    #[test]
+    fn media_queries_are_gated_at_the_cascade_level() {
+        const SCREEN_RED: &str = "@media screen { p { color: red; } }";
+        const PRINT_RED: &str = "@media print { p { color: red; } }";
+        const LIGHT_RED: &str = "@media (prefers-color-scheme: light) { p { color: red; } }";
+        const THEMED: &str =
+            "p { color: black; } @media (prefers-color-scheme: light) { p { color: red; } }";
+        const NESTED: &str = "@media screen { @media (prefers-color-scheme: light) \
+                              { p { color: red; } } }";
+
+        check_cascade(&[
+            CascadeCase {
+                why: "screen rule applies on screen",
+                css: SCREEN_RED,
+                env: SCREEN,
+                color: Some(RED),
+            },
+            CascadeCase {
+                why: "screen rule excluded on print",
+                css: SCREEN_RED,
+                env: PRINT,
+                color: None,
+            },
+            CascadeCase {
+                why: "print rule applies on print",
+                css: PRINT_RED,
+                env: PRINT,
+                color: Some(RED),
+            },
+            CascadeCase {
+                why: "print rule excluded on screen",
+                css: PRINT_RED,
+                env: SCREEN,
+                color: None,
+            },
+            CascadeCase {
+                why: "light rule applies on light",
+                css: LIGHT_RED,
+                env: SCREEN_LIGHT,
+                color: Some(RED),
+            },
+            CascadeCase {
+                why: "light rule excluded on dark",
+                css: LIGHT_RED,
+                env: SCREEN,
+                color: None,
+            },
+            CascadeCase {
+                why: "scheme override wins on light",
+                css: THEMED,
+                env: SCREEN_LIGHT,
+                color: Some(RED),
+            },
+            CascadeCase {
+                why: "base rule survives on dark",
+                css: THEMED,
+                env: SCREEN,
+                color: Some(Rgb8::BLACK),
+            },
+            CascadeCase {
+                why: "nested media applies when both hold",
+                css: NESTED,
+                env: SCREEN_LIGHT,
+                color: Some(RED),
+            },
+            CascadeCase {
+                why: "nested media needs the inner condition",
+                css: NESTED,
+                env: SCREEN,
+                color: None,
+            },
+            CascadeCase {
+                why: "nested media needs the outer type",
+                css: NESTED,
+                env: MediaEnv::new(
+                    MediaType::Print,
+                    0.0,
+                    ColorScheme::Light,
+                    MotionPreference::NoPreference,
+                ),
+                color: None,
+            },
+        ]);
     }
 
     #[test]
     fn the_prepared_rules_match_exactly_as_the_one_shot_does() {
         let sheet =
             parse_stylesheet("div { color: blue; } .a { color: red; } p { font-size: 12px; }");
-        let rules = Rules::prepare(&sheet, 0.0);
+        let rules = Rules::prepare(&sheet, &SCREEN);
 
         let names =
             |decls: &[&Declaration]| decls.iter().map(|d| d.name.to_string()).collect::<Vec<_>>();
@@ -317,7 +461,7 @@ mod tests {
     #[test]
     fn the_prepared_rules_serve_element_after_element() {
         let sheet = parse_stylesheet("div { color: red; }");
-        let rules = Rules::prepare(&sheet, 0.0);
+        let rules = Rules::prepare(&sheet, &SCREEN);
 
         let first = rules.matched(&el("div"), &ElemCtx::default());
         let second = rules.matched(&el("div"), &ElemCtx::default());
@@ -330,8 +474,8 @@ mod tests {
     fn a_media_query_gates_the_prepared_rules_by_the_viewport() {
         let sheet = parse_stylesheet("@media (min-width: 600px) { div { color: red; } }");
 
-        let narrow = Rules::prepare(&sheet, 400.0);
-        let wide = Rules::prepare(&sheet, 800.0);
+        let narrow = Rules::prepare(&sheet, &MediaEnv::screen(400.0));
+        let wide = Rules::prepare(&sheet, &MediaEnv::screen(800.0));
 
         assert!(narrow.matched(&el("div"), &ElemCtx::default()).is_empty());
         assert_eq!(wide.matched(&el("div"), &ElemCtx::default()).len(), 1);
