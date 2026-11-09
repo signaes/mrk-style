@@ -2,7 +2,7 @@
 name = "mrk-style"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.99.1"
 description = "CSS selector matching, specificity, and the cascade for mrk markup: the shared style-resolution layer for mrk renderers"
 authors = ["Thiago Oliveira <thiago@signaes.com>"]
 license = "MIT"
