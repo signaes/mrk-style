@@ -77,9 +77,9 @@ pub use computed::{
 pub use media::{ColorScheme, MediaEnv, MediaType, MotionPreference};
 pub use profile::{LenCtx, StyleProfile, UnitScale, expand_edges, resolve_length};
 pub use properties::{
-    AlignItems, AlignSelf, BorderStyle, Break, Dimension, Display, ElementState, FlexDirection,
-    FontStyle, JustifyContent, ObjectFit, Position, TextAlign, TextTransform, Transform,
-    Visibility, WhiteSpace,
+    AlignContent, AlignItems, AlignSelf, BorderStyle, Break, Dimension, Direction, Display,
+    ElementState, FlexDirection, FontStyle, GridAutoFlow, GridLine, JustifyContent, ObjectFit,
+    Position, TextAlign, TextTransform, TrackSize, Transform, UnicodeBidi, Visibility, WhiteSpace,
 };
 pub use selector::{
     ElemCtx, Specificity, attr, selector_matches, selector_matches_pseudo, specificity,

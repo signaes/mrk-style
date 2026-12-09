@@ -461,7 +461,7 @@ pub enum TrackSize {
 }
 
 /// A grid line reference: a line index or a span, without named areas.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GridLine {
     /// No explicit line (`auto` placement).
     #[default]
@@ -482,6 +482,7 @@ pub enum GridAutoFlow {
     Column,
     /// Also pack items densely (MVP treats dense like sparse).
     RowDense,
+    /// Fill columns first, then rows, packing densely (MVP: like sparse).
     ColumnDense,
 }
 
