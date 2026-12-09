@@ -18,7 +18,9 @@ use crate::properties::{
     TextAlign, TextTransform, TrackSize, Transform, UnicodeBidi, Visibility, WhiteSpace,
 };
 use crate::selector::ElemCtx;
-use crate::values::{Edges, grid_line, grid_placement, keyword, keywords, track_list, track_size};
+use crate::values::{
+    Edges, Inset, grid_line, grid_placement, keyword, keywords, track_list, track_size,
+};
 
 /// How a box handles the content that does not fit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -123,8 +125,8 @@ pub struct ComputedStyle {
     /// How the element is placed.
     pub position: Position,
     /// The element's insets: how far it is offset from its containing
-    /// block's edges.
-    pub inset: Edges,
+    /// block's edges. `None` on a side is `auto`.
+    pub inset: Inset,
     /// The element's place in the stacking order, or `None` for `auto`.
     ///
     /// Only a positioned element takes part in the stacking order, so
@@ -271,7 +273,7 @@ impl ComputedStyle {
             cursor: None,
             overflow: Overflow::Visible,
             position: Position::Static,
-            inset: Edges::default(),
+            inset: Inset::default(),
             z_index: None,
             transform: Vec::new(),
             box_shadow: Vec::new(),
@@ -651,13 +653,26 @@ pub fn apply_declaration(
             };
         }
         "top" | "right" | "bottom" | "left" => {
-            let mut edges = Edges::default();
-            expand_edges(value, &lctx, &mut edges);
+            // `auto` is not zero: it means "do not place by this edge".
+            let auto = keyword(value).as_deref() == Some("auto");
+            let resolved = if auto {
+                None
+            } else {
+                let mut edges = Edges::default();
+                expand_edges(value, &lctx, &mut edges);
+                Some(match name {
+                    "top" => edges.top,
+                    "right" => edges.right,
+                    "bottom" => edges.bottom,
+                    _ => edges.left,
+                })
+            };
+
             match name {
-                "top" => style.inset.top = edges.top,
-                "right" => style.inset.right = edges.right,
-                "bottom" => style.inset.bottom = edges.bottom,
-                _ => style.inset.left = edges.left,
+                "top" => style.inset.top = resolved,
+                "right" => style.inset.right = resolved,
+                "bottom" => style.inset.bottom = resolved,
+                _ => style.inset.left = resolved,
             }
         }
         "z-index" => {
@@ -1312,6 +1327,23 @@ mod tests {
         let sheet = parse_stylesheet(css);
         let node = el(name);
         compute_style(&node, &sheet, None, &ElemCtx::default(), profile)
+    }
+
+    #[test]
+    fn an_auto_inset_is_not_a_zero_inset() {
+        let css = "div { position: absolute; top: 0; bottom: 0; left: 12pt; right: auto; }";
+        let style = compute(css, &page_profile());
+
+        // `auto` must stay distinguishable from zero: a layout engine that
+        // sees 0 for both cannot tell "pin to this edge" from "ignore it".
+        assert_eq!(style.inset.top, Some(0.0));
+        assert_eq!(style.inset.bottom, Some(0.0));
+        assert_eq!(style.inset.left, Some(12.0));
+        assert_eq!(style.inset.right, None);
+
+        // An element that sets nothing leaves all four at auto.
+        let untouched = compute("div { position: relative; }", &page_profile());
+        assert_eq!(untouched.inset, Inset::default());
     }
 
     #[test]

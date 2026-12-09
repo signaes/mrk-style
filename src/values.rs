@@ -44,6 +44,24 @@ impl Edges {
     }
 }
 
+/// The four insets of a positioned element.
+///
+/// Each side is `Option`: `None` is CSS `auto`, which is *not* the same as
+/// zero — `top: auto; bottom: 0` pins a box by its bottom edge, while
+/// `top: 0; bottom: 0` stretches it. Storing the difference is what lets the
+/// layout engine tell the two apart.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Inset {
+    /// Distance from the containing block's top edge; `None` is `auto`.
+    pub top: Option<f32>,
+    /// Distance from the right edge.
+    pub right: Option<f32>,
+    /// Distance from the bottom edge.
+    pub bottom: Option<f32>,
+    /// Distance from the left edge.
+    pub left: Option<f32>,
+}
+
 /// Read an identifier keyword from a value (e.g. `block`, `center`).
 ///
 /// Identifiers arrive as `Value::Identifier` from the mrk-css parser.
