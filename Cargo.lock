@@ -17,6 +17,7 @@ name = "mrk-css"
 version = "0.1.5"
 dependencies = [
  "mrk 0.10.0",
+ "tokens-color",
 ]
 
 [[package]]
@@ -26,3 +27,7 @@ dependencies = [
  "mrk 0.10.1",
  "mrk-css",
 ]
+
+[[package]]
+name = "tokens-color"
+version = "0.1.0"

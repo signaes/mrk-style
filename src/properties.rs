@@ -18,6 +18,8 @@ pub enum Display {
     Inline,
     /// A flex container laying out its children along one axis.
     Flex,
+    /// A grid container laying out its children into rows and columns.
+    Grid,
 }
 
 /// How an element is placed in its containing block.
@@ -409,6 +411,98 @@ impl FontStyle {
             (s, _) => s,
         }
     }
+}
+
+/// Inline-base direction of an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Direction {
+    /// Left-to-right (Latin, Greek, Cyrillic, CJK, etc.).
+    #[default]
+    Ltr,
+    /// Right-to-left (Arabic, Hebrew, Syriac, etc.).
+    Rtl,
+}
+
+impl Direction {
+    /// True when text and inline layout run right-to-left.
+    pub fn is_rtl(self) -> bool {
+        matches!(self, Direction::Rtl)
+    }
+}
+
+/// `unicode-bidi` override level for an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum UnicodeBidi {
+    /// Normal bidirectional resolution.
+    #[default]
+    Normal,
+    /// Treat the element as a single directional run.
+    Embed,
+    /// Create an isolated directional run.
+    Isolate,
+    /// Override directional properties inside the element.
+    BidiOverride,
+    /// Resolve direction using plaintext heuristics.
+    Plaintext,
+}
+
+/// A single grid track size: fixed length, flexible fraction, content-based,
+/// or a minmax combination.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TrackSize {
+    /// `auto` — sized by content (max of max-content contributions).
+    Auto,
+    /// `<length>` or `<percentage>` already resolved to the medium's units.
+    Length(f32),
+    /// `<flex>` — fraction of leftover space after non-flex tracks.
+    Fr(f32),
+    /// `minmax(min, max)`.
+    MinMax(Box<TrackSize>, Box<TrackSize>),
+}
+
+/// A grid line reference: a line index or a span, without named areas.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum GridLine {
+    /// No explicit line (`auto` placement).
+    #[default]
+    Auto,
+    /// 1-based line index; negative values count from the end.
+    Line(i32),
+    /// `span <n>` — occupy N tracks.
+    Span(usize),
+}
+
+/// Automatic placement direction for grid items without explicit placement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GridAutoFlow {
+    /// Fill rows first, then columns.
+    #[default]
+    Row,
+    /// Fill columns first, then rows.
+    Column,
+    /// Also pack items densely (MVP treats dense like sparse).
+    RowDense,
+    ColumnDense,
+}
+
+/// Distribution of grid tracks inside the container's content box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AlignContent {
+    /// Pack tracks at the start of the container.
+    #[default]
+    Start,
+    /// Pack tracks at the end of the container.
+    End,
+    /// Center tracks.
+    Center,
+    /// Distribute free space between tracks.
+    SpaceBetween,
+    /// Distribute free space around tracks.
+    SpaceAround,
+    /// Distribute free space evenly.
+    SpaceEvenly,
+    /// Stretch tracks to fill the container.
+    Stretch,
 }
 
 #[cfg(test)]

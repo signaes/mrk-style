@@ -13,12 +13,12 @@ use mrk_css::css::{Declaration, StyleSheet, Value};
 use crate::color::{Rgb8, color_from_value};
 use crate::profile::{LenCtx, StyleProfile, expand_edges, resolve_length};
 use crate::properties::{
-    AlignItems, AlignSelf, BorderStyle, Break, Dimension, Display, FlexDirection, FontStyle,
-    JustifyContent, ObjectFit, Position, TextAlign, TextTransform, Transform, Visibility,
-    WhiteSpace,
+    AlignContent, AlignItems, AlignSelf, BorderStyle, Break, Dimension, Direction, Display,
+    FlexDirection, FontStyle, GridAutoFlow, GridLine, JustifyContent, ObjectFit, Position,
+    TextAlign, TextTransform, TrackSize, Transform, UnicodeBidi, Visibility, WhiteSpace,
 };
 use crate::selector::ElemCtx;
-use crate::values::{Edges, first_family, keyword};
+use crate::values::{Edges, grid_line, grid_placement, keyword, keywords, track_list, track_size};
 
 /// How a box handles the content that does not fit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -82,6 +82,8 @@ pub struct ComputedStyle {
     pub display: Display,
     /// First chosen family from a `font-family` list.
     pub font_family: String,
+    /// The full `font-family` list, used for per-character fallback.
+    pub font_family_list: Vec<String>,
     /// Font size; the base for `em` and percentage `font-size`.
     pub font_size: f32,
     /// Weight and slant of the font face.
@@ -184,8 +186,38 @@ pub struct ComputedStyle {
     pub flex_basis: Dimension,
     /// How the item aligns itself on the container's cross axis.
     pub align_self: AlignSelf,
-    /// Gap between flex items.
+    /// Gap between flex or grid items.
     pub gap: f32,
+    /// Inline direction of the element.
+    pub direction: Direction,
+    /// Bidirectional override level.
+    pub unicode_bidi: UnicodeBidi,
+    /// Explicit grid column tracks.
+    pub grid_template_columns: Vec<TrackSize>,
+    /// Explicit grid row tracks.
+    pub grid_template_rows: Vec<TrackSize>,
+    /// Implicit column track size.
+    pub grid_auto_columns: TrackSize,
+    /// Implicit row track size.
+    pub grid_auto_rows: TrackSize,
+    /// Automatic placement direction.
+    pub grid_auto_flow: GridAutoFlow,
+    /// Start grid column line.
+    pub grid_column_start: GridLine,
+    /// End grid column line.
+    pub grid_column_end: GridLine,
+    /// Start grid row line.
+    pub grid_row_start: GridLine,
+    /// End grid row line.
+    pub grid_row_end: GridLine,
+    /// Default alignment of grid items inside their cell.
+    pub justify_items: AlignItems,
+    /// Distribution of grid tracks along the block axis (rows).
+    ///
+    /// Grid's `justify-content` needs no second field: it distributes tracks
+    /// along the inline axis, which is exactly what [`Self::justify_content`]
+    /// already states for a flex row.
+    pub align_content: AlignContent,
     /// Forced break before this box (page media).
     pub break_before: Break,
     /// Forced break after this box (page media).
@@ -204,6 +236,12 @@ pub struct ComputedStyle {
     pub orphans: usize,
     /// Minimum lines kept together before a break (page media).
     pub widows: usize,
+    /// Resolved list-item marker text (e.g. "1. ") for `<li>` elements.
+    ///
+    /// This is computed from the element's position among its `<ol>` siblings
+    /// and is consumed by the layout engine as the first inline run of the
+    /// list item. It is not inherited.
+    pub list_style_marker: Option<String>,
 }
 
 impl ComputedStyle {
@@ -217,6 +255,7 @@ impl ComputedStyle {
         let mut style = ComputedStyle {
             display: Display::Inline,
             font_family: "Helvetica".to_string(),
+            font_family_list: vec!["Helvetica".to_string()],
             font_size: profile.scale.root_font_size,
             font_style: FontStyle::Normal,
             text_align: TextAlign::Left,
@@ -260,6 +299,19 @@ impl ComputedStyle {
             flex_basis: Dimension::Auto,
             align_self: AlignSelf::Auto,
             gap: 0.0,
+            direction: Direction::Ltr,
+            unicode_bidi: UnicodeBidi::Normal,
+            grid_template_columns: Vec::new(),
+            grid_template_rows: Vec::new(),
+            grid_auto_columns: TrackSize::Auto,
+            grid_auto_rows: TrackSize::Auto,
+            grid_auto_flow: GridAutoFlow::Row,
+            grid_column_start: GridLine::Auto,
+            grid_column_end: GridLine::Auto,
+            grid_row_start: GridLine::Auto,
+            grid_row_end: GridLine::Auto,
+            justify_items: AlignItems::Stretch,
+            align_content: AlignContent::Start,
             break_before: Break::Auto,
             break_after: Break::Auto,
             break_inside_avoid: false,
@@ -269,6 +321,7 @@ impl ComputedStyle {
             page: None,
             orphans: 2,
             widows: 2,
+            list_style_marker: None,
         };
 
         (profile.initial)(&mut style);
@@ -284,6 +337,9 @@ impl ComputedStyle {
     /// colour.
     pub fn inherit_from(&mut self, parent: &ComputedStyle) {
         self.font_family = parent.font_family.clone();
+        self.font_family_list = parent.font_family_list.clone();
+        // `direction` inherits; `unicode-bidi` deliberately does not.
+        self.direction = parent.direction;
         self.font_size = parent.font_size;
         self.font_style = parent.font_style;
         self.text_align = parent.text_align;
@@ -389,6 +445,23 @@ pub fn compute_style_from(
         apply_declaration(&mut style, decl, parent, viewport_width, profile);
     }
 
+    // Compute the default list-item marker for `<li>` children of `<ol>`.
+    // The marker is based on the element's index among its `<li>` siblings
+    // within the same parent list.
+    if style.list_style_marker.is_none()
+        && el.name.as_ref() == "li"
+        && let Some(parent) = ctx.ancestors.last()
+        && parent.name.as_ref() == "ol"
+    {
+        let index = ctx
+            .prev_elements
+            .iter()
+            .filter(|e| e.name.as_ref() == "li")
+            .count()
+            + 1;
+        style.list_style_marker = Some(format!("{}. ", index));
+    }
+
     style
 }
 
@@ -475,14 +548,17 @@ pub fn apply_declaration(
                     "block" | "inline-block" | "flow-root" => Display::Block,
                     "inline" => Display::Inline,
                     "flex" | "inline-flex" => Display::Flex,
+                    "grid" | "inline-grid" => Display::Grid,
                     "none" => Display::None,
                     _ => return,
                 };
             }
         }
         "font-family" => {
-            if let Some(family) = first_family(value) {
-                style.font_family = family;
+            let list = crate::values::family_list(value);
+            if let Some(first) = list.first() {
+                style.font_family = first.clone();
+                style.font_family_list = list;
             }
         }
         "font-size" => {
@@ -586,7 +662,7 @@ pub fn apply_declaration(
         }
         "z-index" => {
             style.z_index = match value {
-                Value::Integer(i) => Some(i.value() as i32),
+                Value::Integer(i) => Some(i.value()),
                 Value::Number(n) => Some(n.value() as i32),
                 _ => None,
             };
@@ -742,6 +818,102 @@ pub fn apply_declaration(
             };
         }
         "gap" | "row-gap" | "column-gap" => set(&mut style.gap, lp(value)),
+        "direction" => {
+            if let Some(kw) = keyword(value) {
+                style.direction = match kw.as_str() {
+                    "ltr" => Direction::Ltr,
+                    "rtl" => Direction::Rtl,
+                    _ => return,
+                };
+            }
+        }
+        "unicode-bidi" => {
+            if let Some(kw) = keyword(value) {
+                style.unicode_bidi = match kw.as_str() {
+                    "normal" => UnicodeBidi::Normal,
+                    "embed" => UnicodeBidi::Embed,
+                    "isolate" => UnicodeBidi::Isolate,
+                    "bidi-override" => UnicodeBidi::BidiOverride,
+                    "plaintext" => UnicodeBidi::Plaintext,
+                    _ => return,
+                };
+            }
+        }
+        "grid-template-columns" => style.grid_template_columns = track_list(value, &lctx),
+        "grid-template-rows" => style.grid_template_rows = track_list(value, &lctx),
+        "grid-auto-columns" => {
+            if let Some(track) = track_size(value, &lctx) {
+                style.grid_auto_columns = track;
+            }
+        }
+        "grid-auto-rows" => {
+            if let Some(track) = track_size(value, &lctx) {
+                style.grid_auto_rows = track;
+            }
+        }
+        "grid-auto-flow" => {
+            let words = keywords(value);
+            style.grid_auto_flow = match words.first().map(String::as_str) {
+                Some("column") if words.len() > 1 => GridAutoFlow::ColumnDense,
+                Some("column") => GridAutoFlow::Column,
+                Some("row") if words.len() > 1 => GridAutoFlow::RowDense,
+                Some("row") => GridAutoFlow::Row,
+                _ => return,
+            };
+        }
+        "grid-column" => {
+            if let Some((start, end)) = grid_placement(value) {
+                style.grid_column_start = start;
+                style.grid_column_end = end;
+            }
+        }
+        "grid-row" => {
+            if let Some((start, end)) = grid_placement(value) {
+                style.grid_row_start = start;
+                style.grid_row_end = end;
+            }
+        }
+        "grid-column-start" => {
+            if let Some(line) = grid_line(value) {
+                style.grid_column_start = line;
+            }
+        }
+        "grid-column-end" => {
+            if let Some(line) = grid_line(value) {
+                style.grid_column_end = line;
+            }
+        }
+        "grid-row-start" => {
+            if let Some(line) = grid_line(value) {
+                style.grid_row_start = line;
+            }
+        }
+        "grid-row-end" => {
+            if let Some(line) = grid_line(value) {
+                style.grid_row_end = line;
+            }
+        }
+        "justify-items" => {
+            style.justify_items = match keyword(value).as_deref() {
+                Some("start") | Some("left") => AlignItems::Start,
+                Some("center") => AlignItems::Center,
+                Some("end") | Some("right") => AlignItems::End,
+                Some("stretch") | Some("legacy") => AlignItems::Stretch,
+                _ => return,
+            };
+        }
+        "align-content" => {
+            style.align_content = match keyword(value).as_deref() {
+                Some("start") | Some("flex-start") => AlignContent::Start,
+                Some("center") => AlignContent::Center,
+                Some("end") | Some("flex-end") => AlignContent::End,
+                Some("space-between") => AlignContent::SpaceBetween,
+                Some("space-around") => AlignContent::SpaceAround,
+                Some("space-evenly") => AlignContent::SpaceEvenly,
+                Some("stretch") | Some("normal") => AlignContent::Stretch,
+                _ => return,
+            };
+        }
         "break-inside" | "page-break-inside" => {
             if matches!(keyword(value).as_deref(), Some("avoid")) {
                 style.break_inside_avoid = true;
@@ -1730,5 +1902,174 @@ mod tests {
         }
 
         panic!("property {property} not found in {css}");
+    }
+
+    #[test]
+    fn grid_tracks_are_parsed_and_repeats_expanded() {
+        let style = compute(
+            "div { display: grid; \
+                 grid-template-columns: repeat(2, 1fr) 200px; \
+                 grid-template-rows: auto minmax(10px, 1fr); \
+                 grid-auto-rows: 40px; \
+                 grid-auto-flow: column dense; }",
+            &terminal_profile(),
+        );
+
+        assert_eq!(style.display, Display::Grid);
+        assert_eq!(
+            style.grid_template_columns,
+            vec![
+                TrackSize::Fr(1.0),
+                TrackSize::Fr(1.0),
+                TrackSize::Length(200.0)
+            ]
+        );
+        assert_eq!(
+            style.grid_template_rows,
+            vec![
+                TrackSize::Auto,
+                TrackSize::MinMax(
+                    Box::new(TrackSize::Length(10.0)),
+                    Box::new(TrackSize::Fr(1.0))
+                )
+            ]
+        );
+        assert_eq!(style.grid_auto_rows, TrackSize::Length(40.0));
+        assert_eq!(style.grid_auto_flow, GridAutoFlow::ColumnDense);
+    }
+
+    #[test]
+    fn grid_placement_reads_lines_and_spans() {
+        let style = compute(
+            "div { grid-column-start: 2; grid-column-end: span 3; \
+                  grid-row-start: auto; grid-row-end: -1; }",
+            &terminal_profile(),
+        );
+
+        assert_eq!(style.grid_column_start, GridLine::Line(2));
+        assert_eq!(style.grid_column_end, GridLine::Span(3));
+        assert_eq!(style.grid_row_start, GridLine::Auto);
+        assert_eq!(style.grid_row_end, GridLine::Line(-1));
+    }
+
+    #[test]
+    fn grid_distribution_maps_to_the_two_axes() {
+        let style = compute(
+            "div { align-content: space-evenly; justify-content: center; justify-items: end; }",
+            &terminal_profile(),
+        );
+
+        assert_eq!(style.align_content, AlignContent::SpaceEvenly);
+        assert_eq!(style.justify_content, JustifyContent::Center);
+        assert_eq!(style.justify_items, AlignItems::End);
+    }
+
+    #[test]
+    fn direction_inherits_but_bidi_does_not() {
+        let sheet = parse_stylesheet("div { direction: rtl; unicode-bidi: isolate; }");
+        let parent = compute_style(
+            &el("div"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+
+        let child_sheet = parse_stylesheet("div {}");
+        let child = compute_style(
+            &el("div"),
+            &child_sheet,
+            Some(&parent),
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+
+        assert_eq!(parent.direction, Direction::Rtl);
+        assert_eq!(parent.unicode_bidi, UnicodeBidi::Isolate);
+        assert_eq!(child.direction, Direction::Rtl);
+        assert_eq!(child.unicode_bidi, UnicodeBidi::Normal);
+    }
+
+    #[test]
+    fn the_whole_font_family_list_is_kept() {
+        let style = compute(
+            "div { font-family: Inter, \"Helvetica Neue\", sans-serif; }",
+            &terminal_profile(),
+        );
+
+        assert_eq!(style.font_family, "Inter");
+        assert_eq!(
+            style.font_family_list.first().map(String::as_str),
+            Some("Inter")
+        );
+        assert!(
+            style.font_family_list.iter().any(|f| f == "Helvetica Neue"),
+            "{:?}",
+            style.font_family_list
+        );
+    }
+
+    #[test]
+    fn an_ordered_list_item_gets_its_marker() {
+        let ol = el("ol");
+        let first = el("li");
+        let ancestors = [&ol];
+        let previous = [&first];
+        let ctx = ElemCtx {
+            ancestors: &ancestors,
+            prev_elements: &previous,
+            ..ElemCtx::default()
+        };
+
+        let sheet = parse_stylesheet("li {}");
+        let second = compute_style(&el("li"), &sheet, None, &ctx, &terminal_profile());
+        assert_eq!(second.list_style_marker.as_deref(), Some("2. "));
+
+        // Outside an ordered list there is no marker to compute.
+        let plain = compute_style(
+            &el("li"),
+            &sheet,
+            None,
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+        assert_eq!(plain.list_style_marker, None);
+    }
+
+    #[test]
+    fn grid_shorthands_split_on_the_slash() {
+        let style = compute(
+            "div { grid-column: 1 / 3; grid-row: span 2 / 4; }",
+            &terminal_profile(),
+        );
+        assert_eq!(style.grid_column_start, GridLine::Line(1));
+        assert_eq!(style.grid_column_end, GridLine::Line(3));
+        assert_eq!(style.grid_row_start, GridLine::Span(2));
+        assert_eq!(style.grid_row_end, GridLine::Line(4));
+
+        // A single value means one explicit line and an automatic end.
+        let single = compute("div { grid-column: 2; }", &terminal_profile());
+        assert_eq!(single.grid_column_start, GridLine::Line(2));
+        assert_eq!(single.grid_column_end, GridLine::Auto);
+    }
+
+    #[test]
+    fn nested_functions_inside_repeat_are_read_from_source_text() {
+        // The parser flattens `repeat(3, minmax(0, 1fr))` into loose
+        // arguments; the track list is rebuilt from the value's own text.
+        let style = compute(
+            "div { grid-template-columns: repeat(3, minmax(0, 1fr)); }",
+            &terminal_profile(),
+        );
+        assert_eq!(
+            style.grid_template_columns,
+            vec![
+                TrackSize::MinMax(
+                    Box::new(TrackSize::Length(0.0)),
+                    Box::new(TrackSize::Fr(1.0))
+                );
+                3
+            ]
+        );
     }
 }
