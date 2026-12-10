@@ -52,14 +52,42 @@ impl Position {
 }
 
 /// Alignment of text along the inline axis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `Start` and `End` are logical: which physical edge they mean depends on the
+/// paragraph's `direction`. They are kept unresolved here so that
+/// `text-align: left` and `text-align: start` stay different things — in an
+/// RTL paragraph they are opposite edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlign {
-    /// Toward the line start.
+    /// Toward the line start (left in LTR, right in RTL).
+    #[default]
+    Start,
+    /// Toward the physical left edge.
     Left,
     /// Centered on the line.
     Center,
-    /// Toward the line end.
+    /// Toward the physical right edge.
     Right,
+    /// Toward the line end (right in LTR, left in RTL).
+    End,
+}
+
+impl TextAlign {
+    /// Resolve a logical alignment against a paragraph direction.
+    ///
+    /// Returns one of `Left`, `Center`, `Right` — the physical placements a
+    /// layout engine can act on.
+    pub fn resolve(self, direction: Direction) -> TextAlign {
+        match (self, direction) {
+            (TextAlign::Start, Direction::Ltr) | (TextAlign::End, Direction::Rtl) => {
+                TextAlign::Left
+            }
+            (TextAlign::Start, Direction::Rtl) | (TextAlign::End, Direction::Ltr) => {
+                TextAlign::Right
+            }
+            (other, _) => other,
+        }
+    }
 }
 
 /// Case transformation applied to an element's text.

@@ -260,7 +260,7 @@ impl ComputedStyle {
             font_family_list: vec!["Helvetica".to_string()],
             font_size: profile.scale.root_font_size,
             font_style: FontStyle::Normal,
-            text_align: TextAlign::Left,
+            text_align: TextAlign::Start,
             letter_spacing: 0.0,
             text_transform: TextTransform::None,
             word_break_all: false,
@@ -597,9 +597,11 @@ pub fn apply_declaration(
             }
         }
         "text-align" => match keyword(value).as_deref() {
-            Some("left") | Some("start") => style.text_align = TextAlign::Left,
+            Some("start") => style.text_align = TextAlign::Start,
+            Some("left") => style.text_align = TextAlign::Left,
             Some("center") => style.text_align = TextAlign::Center,
-            Some("right") | Some("end") => style.text_align = TextAlign::Right,
+            Some("right") => style.text_align = TextAlign::Right,
+            Some("end") => style.text_align = TextAlign::End,
             _ => {}
         },
         "letter-spacing" => match keyword(value).as_deref() {
@@ -1327,6 +1329,40 @@ mod tests {
         let sheet = parse_stylesheet(css);
         let node = el(name);
         compute_style(&node, &sheet, None, &ElemCtx::default(), profile)
+    }
+
+    #[test]
+    fn logical_alignment_resolves_against_direction() {
+        let cases = [
+            (TextAlign::Start, Direction::Ltr, TextAlign::Left),
+            (TextAlign::Start, Direction::Rtl, TextAlign::Right),
+            (TextAlign::End, Direction::Ltr, TextAlign::Right),
+            (TextAlign::End, Direction::Rtl, TextAlign::Left),
+            // Physical alignments ignore direction.
+            (TextAlign::Left, Direction::Rtl, TextAlign::Left),
+            (TextAlign::Right, Direction::Rtl, TextAlign::Right),
+            (TextAlign::Center, Direction::Rtl, TextAlign::Center),
+        ];
+
+        for (align, direction, expected) in cases {
+            assert_eq!(
+                align.resolve(direction),
+                expected,
+                "{align:?} in {direction:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_align_keeps_start_distinct_from_left() {
+        let start = compute("div { text-align: start; }", &page_profile());
+        let left = compute("div { text-align: left; }", &page_profile());
+        assert_eq!(start.text_align, TextAlign::Start);
+        assert_eq!(left.text_align, TextAlign::Left);
+
+        // The initial value is `start`, per CSS.
+        let untouched = compute("div {}", &page_profile());
+        assert_eq!(untouched.text_align, TextAlign::Start);
     }
 
     #[test]
