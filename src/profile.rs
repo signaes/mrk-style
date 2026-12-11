@@ -46,8 +46,22 @@ impl UnitScale {
         root_font_size: 16.0,
     };
 
+    /// Design points — a design point is a point on any target.
+    ///
+    /// A design tool authors in CSS pixels and the native target draws
+    /// them as points of its own grid, so a length is reinterpreted
+    /// rather than converted: `32px` stays `32`. The numbers are the
+    /// design's numbers, whichever medium renders them, which is why the
+    /// scale matches [`UnitScale::PX`] exactly. Lengths written in `pt`
+    /// still follow the CSS ratio (96 px to the inch), as everywhere
+    /// else; authors of a design write pixels.
+    pub const DESIGN_PT: UnitScale = UnitScale {
+        units_per_px: 1.0,
+        root_font_size: 16.0,
+    };
+
     /// Units per point: `1.0` when measuring in points, `4/3` when
-    /// measuring in CSS pixels (96 px to the inch).
+    /// measuring in CSS pixels or design points (96 px to the inch).
     pub fn units_per_pt(&self) -> f32 {
         self.units_per_px / 0.75
     }
@@ -284,6 +298,42 @@ mod tests {
         let px = declared("p { x: 12px; }", "x");
         assert_eq!(resolve_length(&px, &page), Some(9.0));
         assert_eq!(resolve_length(&px, &screen), Some(12.0));
+    }
+
+    #[test]
+    fn design_points_reinterpret_the_css_pixel() {
+        let design_profile = profile(UnitScale::DESIGN_PT);
+        let screen_profile = profile(UnitScale::PX);
+
+        // One CSS pixel is one design point: nothing is converted.
+        assert_eq!(UnitScale::DESIGN_PT.units_per_px, 1.0);
+        assert_eq!(
+            resolve_length(
+                &declared("p { x: 32px; }", "x"),
+                &lctx(&design_profile, 16.0)
+            ),
+            Some(32.0)
+        );
+
+        // The same declarations produce the same numbers under both
+        // scales, which is the point: a native target computes the
+        // design's numbers.
+        for css in [
+            "p { x: 32px; }",
+            "p { x: 12.5px; }",
+            "p { x: 0.5px; }",
+            "p { x: 2em; }",
+            "p { x: 2rem; }",
+            "p { x: 50%; }",
+            "p { x: 10vw; }",
+        ] {
+            let v = declared(css, "x");
+            assert_eq!(
+                resolve_length(&v, &lctx(&design_profile, 20.0)),
+                resolve_length(&v, &lctx(&screen_profile, 20.0)),
+                "{css}"
+            );
+        }
     }
 
     #[test]

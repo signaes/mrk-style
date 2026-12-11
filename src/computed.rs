@@ -90,6 +90,13 @@ pub struct ComputedStyle {
     pub font_size: f32,
     /// Weight and slant of the font face.
     pub font_style: FontStyle,
+    /// Numeric font weight, `100` to `900`, `400` being normal.
+    ///
+    /// CSS keeps the number, so `500` stays Medium — a face between
+    /// normal and bold that [`FontStyle`] alone cannot name. The two
+    /// travel together: a medium that can only pick a variant reads
+    /// `font_style`, a medium that has the axis reads this.
+    pub font_weight: u16,
     /// Horizontal text alignment.
     pub text_align: TextAlign,
     /// Extra space added after each character (0 = normal).
@@ -260,6 +267,7 @@ impl ComputedStyle {
             font_family_list: vec!["Helvetica".to_string()],
             font_size: profile.scale.root_font_size,
             font_style: FontStyle::Normal,
+            font_weight: 400,
             text_align: TextAlign::Start,
             letter_spacing: 0.0,
             text_transform: TextTransform::None,
@@ -344,6 +352,7 @@ impl ComputedStyle {
         self.direction = parent.direction;
         self.font_size = parent.font_size;
         self.font_style = parent.font_style;
+        self.font_weight = parent.font_weight;
         self.text_align = parent.text_align;
         self.letter_spacing = parent.letter_spacing;
         self.text_transform = parent.text_transform;
@@ -569,26 +578,28 @@ pub fn apply_declaration(
             }
         }
         "font-weight" => {
-            let bold = match keyword(value) {
+            // The number is what the cascade keeps; `font_style` is the
+            // coarse bold/roman axis for media that can only pick a face.
+            let weight = match keyword(value) {
                 Some(kw) => match kw.as_str() {
-                    "bold" | "bolder" => true,
-                    "normal" | "lighter" => false,
-                    // Numeric keywords (`600` … `900`) as well as
-                    // numeric values decide the same way.
-                    _ => match kw.parse::<u32>() {
-                        Ok(n) => n >= 600,
+                    "normal" | "lighter" => 400,
+                    "bold" | "bolder" => 700,
+                    // Numeric keywords (`600` … `900`) carry their number.
+                    _ => match kw.parse::<u16>() {
+                        Ok(n) => n.clamp(100, 900),
                         Err(_) => return,
                     },
                 },
                 None => match value {
-                    Value::Integer(i) => i.value() >= 600,
-                    Value::Number(n) => n.value() >= 600.0,
+                    Value::Integer(i) => i.value().clamp(100, 900) as u16,
+                    Value::Number(n) => n.value().round().clamp(100.0, 900.0) as u16,
                     _ => return,
                 },
             };
 
+            style.font_weight = weight;
             // Weight changes only the bold axis; a slanted face stays slanted.
-            style.font_style = style.font_style.with_bold(bold);
+            style.font_style = style.font_style.with_bold(weight >= 600);
         }
         "font-style" => {
             if let Some(kw) = keyword(value) {
@@ -1870,6 +1881,87 @@ mod tests {
             &terminal_profile(),
         );
         assert_eq!(s.font_style, FontStyle::Italic);
+    }
+
+    #[test]
+    fn numeric_font_weight_survives_the_cascade() {
+        // The weight axis, stop by stop: every declaration keeps its
+        // number, including the ones between normal and bold that
+        // `FontStyle` alone cannot name.
+        let table = [
+            ("100", 100u16),
+            ("200", 200),
+            ("300", 300),
+            ("400", 400),
+            ("450", 450),
+            ("500", 500),
+            ("550", 550),
+            ("600", 600),
+            ("700", 700),
+            ("800", 800),
+            ("900", 900),
+        ];
+
+        for (declared, expected) in table {
+            let css = format!("div {{ font-weight: {declared}; }}");
+            let s = compute(&css, &terminal_profile());
+
+            assert_eq!(s.font_weight, expected, "font-weight: {declared}");
+            // The coarse axis is unchanged: 600 and up is bold.
+            assert_eq!(
+                s.font_style.is_bold(),
+                expected >= 600,
+                "font-weight: {declared}"
+            );
+        }
+    }
+
+    #[test]
+    fn font_weight_keywords_clamp_and_inherit() {
+        let weight = |css: &str| compute(css, &terminal_profile()).font_weight;
+
+        assert_eq!(weight("div { font-weight: normal; }"), 400);
+        assert_eq!(weight("div { font-weight: lighter; }"), 400);
+        assert_eq!(weight("div { font-weight: bold; }"), 700);
+        assert_eq!(weight("div { font-weight: bolder; }"), 700);
+
+        // Numbers outside the axis clamp to its ends; a value that is not
+        // a weight is ignored, per CSS.
+        assert_eq!(weight("div { font-weight: 50; }"), 100);
+        assert_eq!(weight("div { font-weight: 1000; }"), 900);
+        assert_eq!(weight("div { font-weight: heavyish; }"), 400);
+
+        // `font-weight` inherits, and a medium weight keeps the slant.
+        let parent = compute(
+            "div { font-style: italic; font-weight: 500; }",
+            &terminal_profile(),
+        );
+        let sheet = parse_stylesheet("span { color: red; }");
+        let child = compute_style(
+            &el("span"),
+            &sheet,
+            Some(&parent),
+            &ElemCtx::default(),
+            &terminal_profile(),
+        );
+
+        assert_eq!(child.font_weight, 500);
+        assert_eq!(child.font_style, FontStyle::Italic);
+    }
+
+    #[test]
+    fn design_points_compute_the_same_numbers_as_css_pixels() {
+        let design = StyleProfile {
+            scale: UnitScale::DESIGN_PT,
+            ..terminal_profile()
+        };
+        let css = "div { font-size: 32px; padding: 4px 8px; margin: 1em; \
+                   border-width: 2px; width: 50vw; letter-spacing: 0.5px; \
+                   line-height: 1.5; }";
+
+        // Reinterpreted, not converted: the whole computed style agrees.
+        assert_eq!(compute(css, &design), compute(css, &terminal_profile()));
+        assert_eq!(compute(css, &design).font_size, 32.0);
     }
 
     #[test]
