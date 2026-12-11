@@ -19,7 +19,7 @@ use crate::properties::{
 };
 use crate::selector::ElemCtx;
 use crate::values::{
-    Edges, Inset, grid_line, grid_placement, keyword, keywords, track_list, track_size,
+    Edges, Inset, grid_line, grid_placement, keyword, keywords, track_list_try, track_size,
 };
 
 /// How a box handles the content that does not fit.
@@ -205,6 +205,9 @@ pub struct ComputedStyle {
     pub grid_template_columns: Vec<TrackSize>,
     /// Explicit grid row tracks.
     pub grid_template_rows: Vec<TrackSize>,
+    /// Why a track list could not be resolved, when it could not: `repeat(auto-fill, …)` needs the
+    /// container's inline size, and an empty track list would say "no grid" instead of "not yet known".
+    pub grid_unresolved: Option<String>,
     /// Implicit column track size.
     pub grid_auto_columns: TrackSize,
     /// Implicit row track size.
@@ -313,6 +316,7 @@ impl ComputedStyle {
             unicode_bidi: UnicodeBidi::Normal,
             grid_template_columns: Vec::new(),
             grid_template_rows: Vec::new(),
+            grid_unresolved: None,
             grid_auto_columns: TrackSize::Auto,
             grid_auto_rows: TrackSize::Auto,
             grid_auto_flow: GridAutoFlow::Row,
@@ -867,8 +871,14 @@ pub fn apply_declaration(
                 };
             }
         }
-        "grid-template-columns" => style.grid_template_columns = track_list(value, &lctx),
-        "grid-template-rows" => style.grid_template_rows = track_list(value, &lctx),
+        "grid-template-columns" => match track_list_try(value, &lctx) {
+            Ok(tracks) => style.grid_template_columns = tracks,
+            Err(error) => style.grid_unresolved = Some(error.to_string()),
+        },
+        "grid-template-rows" => match track_list_try(value, &lctx) {
+            Ok(tracks) => style.grid_template_rows = tracks,
+            Err(error) => style.grid_unresolved = Some(error.to_string()),
+        },
         "grid-auto-columns" => {
             if let Some(track) = track_size(value, &lctx) {
                 style.grid_auto_columns = track;

@@ -1,7 +1,7 @@
 //! Unit-neutral value readers shared by style-resolution backends.
 
 use mrk_css::css::Value;
-use mrk_css::css::values::{Length, Percentage};
+use mrk_css::css::values::Length;
 
 use crate::profile::{LenCtx, resolve_length};
 use crate::properties::{GridLine, TrackSize};
@@ -205,10 +205,11 @@ fn track_size_text(text: &str, lctx: &LenCtx) -> Option<TrackSize> {
         // A bare zero is a valid length; any other unitless number is not.
         "" if value == 0.0 => Some(TrackSize::Length(0.0)),
         "fr" => Some(TrackSize::Fr(value)),
-        "%" => Some(TrackSize::Length(resolve_length(
-            &Value::Percentage(Percentage::new(value)),
-            lctx,
-        )?)),
+        // A percentage track is a fraction of the CONTAINING BLOCK'S inline size, which is not known when
+        // a style is computed. Keeping the fraction is what lets the layout engine resolve it against the
+        // right box; resolving it here measured it against the parent's font size, so `30%` became 4.8
+        // pixels at 16px and every percentage track was silently wrong by an order of magnitude.
+        "%" => Some(TrackSize::Percentage(value / 100.0)),
         _ => {
             let length = length_value(value, unit)?;
             resolve_length(&length, lctx).map(TrackSize::Length)
@@ -267,17 +268,64 @@ fn split_top_level(text: &str, sep: char) -> impl Iterator<Item = String> + '_ {
 ///
 /// Expansion happens here so the layout engine never meets a `repeat`: it
 /// gets the tracks it will actually size, in order.
+///
+/// Returns an empty list when the value cannot be resolved without a container — see
+/// [`track_list_try`], which says which construct it was. Callers that need to report that rather than
+/// silently get nothing should use the try form.
 pub fn track_list(value: &Value, lctx: &LenCtx) -> Vec<TrackSize> {
-    tracks_from_text(&source_text(value), lctx)
+    track_list_try(value, lctx).unwrap_or_default()
+}
+
+/// Why a track list could not be resolved without knowing its container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TrackError {
+    /// `repeat(auto-fill, …)` or `repeat(auto-fit, …)`: the count depends on the container's width.
+    RepeatFit {
+        /// `auto-fill` or `auto-fit`.
+        keyword: String,
+        /// The track expression that would be repeated.
+        track: String,
+    },
+}
+
+impl std::fmt::Display for TrackError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TrackError::RepeatFit { keyword, track } => write!(
+                f,
+                "`repeat({keyword}, {track})` needs the container's inline size to know how many tracks fit"
+            ),
+        }
+    }
+}
+
+/// The track list, or the construct that stopped it being resolved.
+pub fn track_list_try(value: &Value, lctx: &LenCtx) -> Result<Vec<TrackSize>, TrackError> {
+    tracks_from_text_try(&source_text(value), lctx)
 }
 
 fn tracks_from_text(text: &str, lctx: &LenCtx) -> Vec<TrackSize> {
+    tracks_from_text_try(text, lctx).unwrap_or_default()
+}
+
+fn tracks_from_text_try(text: &str, lctx: &LenCtx) -> Result<Vec<TrackSize>, TrackError> {
     let mut tracks = Vec::new();
 
     for token in tokens(text) {
         if let Some(args) = call_args(&token, "repeat") {
             let mut parts = split_top_level(args, ',');
-            let Some(count) = parts.next().and_then(|n| n.parse::<usize>().ok()) else {
+            let count_text = parts.next().unwrap_or_default();
+            let count = count_text.trim();
+            // `auto-fill` and `auto-fit` are counts only a container can answer. Dropping them produced an
+            // EMPTY track list, which reads as "no grid" and is a lie: the grid exists, its column count
+            // is unknown until something is laid out.
+            if count.eq_ignore_ascii_case("auto-fill") || count.eq_ignore_ascii_case("auto-fit") {
+                return Err(TrackError::RepeatFit {
+                    keyword: count.to_ascii_lowercase(),
+                    track: parts.collect::<Vec<_>>().join(","),
+                });
+            }
+            let Some(count) = count.parse::<usize>().ok() else {
                 continue;
             };
             let repeated: Vec<TrackSize> = parts
@@ -294,7 +342,7 @@ fn tracks_from_text(text: &str, lctx: &LenCtx) -> Vec<TrackSize> {
             tracks.push(track);
         }
     }
-    tracks
+    Ok(tracks)
 }
 
 /// A grid line: `auto`, a line index, or `span <n>`.
@@ -435,4 +483,47 @@ mod tests {
             assert_eq!(grid_line(&v), Some(want), "{text}");
         }
     }
+
+    /// A context with nothing special: the tracks under test do not depend on the profile.
+    fn context() -> LenCtx<'static> {
+        static PROFILE: std::sync::OnceLock<crate::profile::StyleProfile> = std::sync::OnceLock::new();
+        let profile = PROFILE.get_or_init(crate::profile::StyleProfile::screen_px);
+        LenCtx::new(profile, 16.0, None, 0.0)
+    }
+
+    #[test]
+    fn a_percentage_track_stays_a_fraction_of_the_container() {
+        // Resolving it here measured it against the parent's FONT SIZE: `30%` became 4.8 at 16px, which is
+        // wrong by whatever the container and the type size differ by — always, for a real grid.
+        let v = declared_value("p { grid-template-columns: 30% 70%; }", "grid-template-columns");
+        let tracks = track_list(&v, &context());
+        assert_eq!(tracks, vec![TrackSize::Percentage(0.3), TrackSize::Percentage(0.7)]);
+    }
+
+    #[test]
+    fn repeat_with_a_count_still_expands() {
+        let v = declared_value("p { grid-template-columns: repeat(3, 1fr); }", "grid-template-columns");
+        let tracks = track_list(&v, &context());
+        assert_eq!(tracks, vec![TrackSize::Fr(1.0); 3]);
+    }
+
+    #[test]
+    fn auto_fill_is_an_error_that_names_itself_rather_than_an_empty_list() {
+        // An empty list reads as "no grid"; the grid exists and its column count depends on the container.
+        let v = declared_value(
+            "p { grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); }",
+            "grid-template-columns",
+        );
+        let error = track_list_try(&v, &context()).expect_err("refused");
+        assert_eq!(
+            error,
+            TrackError::RepeatFit {
+                keyword: "auto-fill".to_string(),
+                track: "minmax(100px, 1fr)".to_string()
+            }
+        );
+        assert!(error.to_string().contains("container's inline size"), "{error}");
+        assert!(track_list(&v, &context()).is_empty(), "the plain form still says nothing");
+    }
+
 }

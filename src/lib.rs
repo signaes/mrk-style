@@ -84,4 +84,4 @@ pub use properties::{
 pub use selector::{
     ElemCtx, Specificity, attr, selector_matches, selector_matches_pseudo, specificity,
 };
-pub use values::{Edges, Inset, first_family, keyword};
+pub use values::{Edges, Inset, TrackError, first_family, keyword, track_list, track_list_try};

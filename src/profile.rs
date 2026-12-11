@@ -273,6 +273,21 @@ mod tests {
         panic!("property {property} not found in {css}");
     }
 
+    #[cfg(test)]
+    impl StyleProfile {
+        /// A screen profile in CSS pixels, for tests whose subject does not depend on the medium.
+        pub fn screen_px() -> StyleProfile {
+            StyleProfile {
+                media_type: MediaType::Screen,
+                scale: UnitScale::PX,
+                vh_factor: None,
+                ex_units: false,
+                initial: |_| {},
+                ua_defaults: |_, _| {},
+            }
+        }
+    }
+
     fn profile(scale: UnitScale) -> StyleProfile {
         StyleProfile {
             media_type: MediaType::Screen,

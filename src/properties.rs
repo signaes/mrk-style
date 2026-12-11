@@ -480,8 +480,14 @@ pub enum UnicodeBidi {
 pub enum TrackSize {
     /// `auto` — sized by content (max of max-content contributions).
     Auto,
-    /// `<length>` or `<percentage>` already resolved to the medium's units.
+    /// `<length>` already resolved to the medium's units.
     Length(f32),
+    /// `<percentage>` as a fraction of the containing block's inline size.
+    ///
+    /// Kept as a fraction rather than a length because the box that resolves it is not known while a style
+    /// is computed: a percentage track against the parent's font size is wrong by whatever the two differ
+    /// by, and `30%` was becoming 4.8 at 16px.
+    Percentage(f32),
     /// `<flex>` — fraction of leftover space after non-flex tracks.
     Fr(f32),
     /// `minmax(min, max)`.
