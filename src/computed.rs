@@ -195,8 +195,20 @@ pub struct ComputedStyle {
     pub flex_basis: Dimension,
     /// How the item aligns itself on the container's cross axis.
     pub align_self: AlignSelf,
-    /// Gap between flex or grid items.
-    pub gap: f32,
+    /// Gap between rows of flex or grid items.
+    ///
+    /// Two fields, not one: `gap` is a shorthand that sets both, and `row-gap: 20px; column-gap: 8px` used to
+    /// leave the last one written, which silently made every grid a single number.
+    pub row_gap: f32,
+    /// Gap between columns of flex or grid items.
+    pub column_gap: f32,
+    /// `aspect-ratio` as width / height, when the design states one.
+    ///
+    /// Kept as a ratio rather than resolved to a size: which of the two sides is fixed depends on the box the
+    /// element lands in, and that is the layout's question, not the cascade's.
+    pub aspect_ratio: Option<f64>,
+    /// `order`: where this item sits in its container's sequence, before source order breaks the tie.
+    pub order: i32,
     /// Inline direction of the element.
     pub direction: Direction,
     /// Bidirectional override level.
@@ -311,7 +323,10 @@ impl ComputedStyle {
             flex_shrink: 1.0,
             flex_basis: Dimension::Auto,
             align_self: AlignSelf::Auto,
-            gap: 0.0,
+            row_gap: 0.0,
+            column_gap: 0.0,
+            aspect_ratio: None,
+            order: 0,
             direction: Direction::Ltr,
             unicode_bidi: UnicodeBidi::Normal,
             grid_template_columns: Vec::new(),
@@ -812,9 +827,8 @@ pub fn apply_declaration(
                 style.justify_content = JustifyContent::End
             }
             Some("space-between") => style.justify_content = JustifyContent::SpaceBetween,
-            Some("space-around") | Some("space-evenly") => {
-                style.justify_content = JustifyContent::SpaceAround
-            }
+            Some("space-around") => style.justify_content = JustifyContent::SpaceAround,
+            Some("space-evenly") => style.justify_content = JustifyContent::SpaceEvenly,
             _ => {}
         },
         "align-items" => match keyword(value).as_deref() {
@@ -822,6 +836,7 @@ pub fn apply_declaration(
             Some("center") => style.align_items = AlignItems::Center,
             Some("flex-end") | Some("end") => style.align_items = AlignItems::End,
             Some("stretch") => style.align_items = AlignItems::Stretch,
+            Some("baseline") => style.align_items = AlignItems::Baseline,
             _ => {}
         },
         "flex-grow" => match value {
@@ -846,10 +861,40 @@ pub fn apply_declaration(
                 Some("center") => AlignSelf::Center,
                 Some("flex-end") | Some("end") => AlignSelf::End,
                 Some("stretch") => AlignSelf::Stretch,
+                Some("baseline") => AlignSelf::Baseline,
                 _ => AlignSelf::Auto,
             };
         }
-        "gap" | "row-gap" | "column-gap" => set(&mut style.gap, lp(value)),
+        // `gap: <row> [<column>]` sets both; the longhands set one each. A single length sets both to it,
+        // which is the one piece of the shorthand that is not obvious from the property names.
+        "gap" => {
+            if let Some(lengths) = two_lengths(value) {
+                style.row_gap = lengths.0;
+                style.column_gap = lengths.1;
+            }
+        }
+        "row-gap" => set(&mut style.row_gap, lp(value)),
+        "column-gap" => set(&mut style.column_gap, lp(value)),
+        // `aspect-ratio: <width> / <height>`, or a single number.
+        "aspect-ratio" => {
+            style.aspect_ratio = match value {
+                Value::Ratio(ratio) if ratio.denominator() != 0.0 => {
+                    Some(ratio.numerator() as f64 / ratio.denominator() as f64)
+                }
+                Value::Number(n) if n.value() > 0.0 => Some(n.value() as f64),
+                _ => keyword(value)
+                    .and_then(|kw| kw.parse::<f64>().ok())
+                    .filter(|ratio| *ratio > 0.0),
+            };
+        }
+        "order" => {
+            if let Value::Integer(i) = value {
+                style.order = i.value();
+            }
+        }
+        // `flex: none | <grow> | <grow> <shrink> | <grow> <shrink> <basis>`, and the old
+        // `flex: <grow> <basis>` reading that every hand-written sheet still uses.
+        "flex" => apply_flex_shorthand(style, value),
         "direction" => {
             if let Some(kw) = keyword(value) {
                 style.direction = match kw.as_str() {
@@ -1014,6 +1059,100 @@ pub fn apply_declaration(
 fn set(slot: &mut f32, value: Option<f32>) {
     if let Some(v) = value {
         *slot = v;
+    }
+}
+
+/// The one or two lengths of `gap`, in row-then-column order.
+///
+/// `gap: 6px` sets both; `gap: 20px 8px` sets rows then columns, the same order CSS uses for every
+/// two-value shorthand. Anything else leaves the property alone rather than guessing.
+fn two_lengths(value: &Value) -> Option<(f32, f32)> {
+    match value {
+        Value::List(items) => {
+            let lengths: Vec<f32> = items.iter().filter_map(number_or_length).collect();
+            match lengths.as_slice() {
+                [both] => Some((*both, *both)),
+                [row, column] => Some((*row, *column)),
+                _ => None,
+            }
+        }
+        other => number_or_length(other).map(|both| (both, both)),
+    }
+}
+
+/// A bare length in the medium's units, without a length context: `gap` resolves against no font size, and a
+/// percentage gap has no containing block to be a percentage of at cascade time.
+fn number_or_length(value: &Value) -> Option<f32> {
+    match value {
+        Value::Length(length) => Some(length.value()),
+        Value::Number(number) => Some(number.value()),
+        // `flex: 2 0 40px` arrives with its counts as integers, not numbers: `Integer` is the parser's type for
+        // a bare count, and missing it left the grow factor at zero while the shrink factor was set.
+        Value::Integer(integer) => Some(integer.value() as f32),
+        _ => None,
+    }
+}
+
+/// `flex` in its full form: `none`, one number, two, or three.
+///
+/// The first number is the grow factor, the second the shrink factor, and the third the basis. One number
+/// means `flex: <grow> 1 0` — the shorthand every sheet writes as `flex: 1` and expects to fill its share —
+/// and two mean `flex: <grow> <shrink> 0`. A bare length in second position is the old two-value reading,
+/// `flex: <grow> <basis>`, because sheets in the wild still use it and reading it as a shrink factor would
+/// silently change their layout.
+fn apply_flex_shorthand(style: &mut ComputedStyle, value: &Value) {
+    let items: Vec<&Value> = match value {
+        Value::List(items) => items.iter().collect(),
+        single => vec![single],
+    };
+
+    if items.len() == 1 {
+        if keyword(items[0]).as_deref() == Some("none") {
+            style.flex_grow = 0.0;
+            style.flex_shrink = 0.0;
+            style.flex_basis = Dimension::Auto;
+            return;
+        }
+        if matches!(items[0], Value::Integer(_))
+            && let Some(grow) = number_or_length(items[0])
+        {
+            style.flex_grow = grow.max(0.0);
+            style.flex_shrink = 1.0;
+            style.flex_basis = Dimension::Length(0.0);
+        }
+        return;
+    }
+
+    let Some(grow) = number_or_length(items[0]) else {
+        return;
+    };
+    style.flex_grow = grow.max(0.0);
+
+    match items.get(1) {
+        Some(Value::Integer(_)) | Some(Value::Number(_)) if items.len() >= 3 => {
+            style.flex_shrink = number_or_length(items[1]).unwrap_or(1.0).max(0.0);
+            style.flex_basis = flex_basis(items[2]);
+        }
+        Some(Value::Integer(_)) | Some(Value::Number(_)) => {
+            style.flex_shrink = number_or_length(items[1]).unwrap_or(1.0).max(0.0);
+            style.flex_basis = Dimension::Length(0.0);
+        }
+        Some(basis) => {
+            // `flex: <grow> <basis>` — the old two-value reading.
+            style.flex_shrink = 1.0;
+            style.flex_basis = flex_basis(basis);
+        }
+        None => {}
+    }
+}
+
+/// The third component of `flex`: `auto`, a percentage, or a length.
+fn flex_basis(value: &Value) -> Dimension {
+    match value {
+        Value::Percentage(percent) => Dimension::Percent(percent.value() / 100.0),
+        Value::Length(length) => Dimension::Length(length.value()),
+        Value::Integer(_) | Value::Number(_) => Dimension::Length(0.0),
+        _ => Dimension::Auto,
     }
 }
 
@@ -2013,6 +2152,134 @@ mod tests {
     }
 
     #[test]
+    fn row_gap_and_column_gap_are_two_numbers_and_the_shorthand_sets_both() {
+        // One f32 served both properties, so `row-gap: 20px; column-gap: 8px` kept whichever came last and
+        // every grid silently became a single number.
+        let both = compute(
+            "div { row-gap: 20px; column-gap: 8px; }",
+            &terminal_profile(),
+        );
+        assert_eq!((both.row_gap, both.column_gap), (20.0, 8.0));
+
+        let shorthand = compute("div { gap: 20px 8px; }", &terminal_profile());
+        assert_eq!((shorthand.row_gap, shorthand.column_gap), (20.0, 8.0));
+
+        let single = compute("div { gap: 12px; }", &terminal_profile());
+        assert_eq!((single.row_gap, single.column_gap), (12.0, 12.0));
+
+        // A longhand after the shorthand wins only its own axis.
+        let mixed = compute(
+            "div { gap: 20px 8px; column-gap: 4px; }",
+            &terminal_profile(),
+        );
+        assert_eq!((mixed.row_gap, mixed.column_gap), (20.0, 4.0));
+    }
+
+    #[test]
+    fn space_evenly_is_not_space_around() {
+        // Both keywords landed on SpaceAround, and the difference is the whole margin at each edge: around
+        // halves it, evenly does not.
+        let evenly = compute(
+            "div { justify-content: space-evenly; }",
+            &terminal_profile(),
+        );
+        assert_eq!(evenly.justify_content, JustifyContent::SpaceEvenly);
+
+        let around = compute(
+            "div { justify-content: space-around; }",
+            &terminal_profile(),
+        );
+        assert_eq!(around.justify_content, JustifyContent::SpaceAround);
+    }
+
+    #[test]
+    fn baseline_alignment_reaches_both_the_container_and_the_item() {
+        let container = compute("div { align-items: baseline; }", &terminal_profile());
+        assert_eq!(container.align_items, AlignItems::Baseline);
+
+        let item = compute("div { align-self: baseline; }", &terminal_profile());
+        assert_eq!(item.align_self, AlignSelf::Baseline);
+        assert_eq!(
+            item.align_self.resolve(AlignItems::Stretch),
+            AlignItems::Baseline
+        );
+    }
+
+    #[test]
+    fn an_aspect_ratio_is_kept_as_a_ratio() {
+        // mrk-css parses `16 / 9` into a ratio and the computed style had nowhere to put it.
+        let ratio = compute("div { aspect-ratio: 16 / 9; }", &terminal_profile());
+        assert_eq!(ratio.aspect_ratio, Some(16.0 / 9.0));
+
+        let single = compute("div { aspect-ratio: 1.5; }", &terminal_profile());
+        assert_eq!(single.aspect_ratio, Some(1.5));
+
+        let none = compute("div { color: red; }", &terminal_profile());
+        assert_eq!(none.aspect_ratio, None);
+    }
+
+    #[test]
+    fn the_flex_shorthand_fills_in_what_it_leaves_out() {
+        // `flex: 1 0 40px` used to leave the grow factor at zero: no arm existed for the shorthand at all.
+        let three = compute("div { flex: 2 0 40px; }", &terminal_profile());
+        assert_eq!((three.flex_grow, three.flex_shrink), (2.0, 0.0));
+        assert_eq!(three.flex_basis, Dimension::Length(40.0));
+
+        // One number is `grow 1 0`: the reading every sheet means by `flex: 1`.
+        let one = compute("div { flex: 1; }", &terminal_profile());
+        assert_eq!((one.flex_grow, one.flex_shrink), (1.0, 1.0));
+        assert_eq!(one.flex_basis, Dimension::Length(0.0));
+
+        // Two numbers are grow and shrink.
+        let two = compute("div { flex: 3 2; }", &terminal_profile());
+        assert_eq!((two.flex_grow, two.flex_shrink), (3.0, 2.0));
+        assert_eq!(two.flex_basis, Dimension::Length(0.0));
+
+        // A percentage in third position is a basis, not a shrink factor.
+        let percent = compute("div { flex: 1 1 50%; }", &terminal_profile());
+        assert_eq!(percent.flex_basis, Dimension::Percent(0.5));
+
+        let none = compute("div { flex: none; }", &terminal_profile());
+        assert_eq!((none.flex_grow, none.flex_shrink), (0.0, 0.0));
+        assert_eq!(none.flex_basis, Dimension::Auto);
+    }
+
+    #[test]
+    fn order_moves_an_item_without_moving_its_source() {
+        let s = compute("div { order: -2; }", &terminal_profile());
+        assert_eq!(s.order, -2);
+
+        let untouched = compute("div { color: red; }", &terminal_profile());
+        assert_eq!(untouched.order, 0);
+    }
+
+    #[test]
+    fn a_computed_style_writes_itself_back_as_css() {
+        // No Display impl existed, so a computed style could be inspected but never re-emitted: the round
+        // trip could not even be stated as a test.
+        assert_eq!(Dimension::Auto.to_string(), "auto");
+        assert_eq!(Dimension::Length(52.0).to_string(), "52px");
+        assert_eq!(Dimension::Length(52.5).to_string(), "52.5px");
+        assert_eq!(Dimension::Percent(0.3).to_string(), "30%");
+
+        assert_eq!(TrackSize::Auto.to_string(), "auto");
+        assert_eq!(TrackSize::Percentage(0.3).to_string(), "30%");
+        assert_eq!(TrackSize::Fr(1.0).to_string(), "1fr");
+        assert_eq!(
+            TrackSize::MinMax(
+                Box::new(TrackSize::Length(0.0)),
+                Box::new(TrackSize::Fr(2.0))
+            )
+            .to_string(),
+            "minmax(0px, 2fr)"
+        );
+
+        assert_eq!(GridLine::Auto.to_string(), "auto");
+        assert_eq!(GridLine::Line(-1).to_string(), "-1");
+        assert_eq!(GridLine::Span(2).to_string(), "span 2");
+    }
+
+    #[test]
     fn flex_properties_take_their_keywords() {
         let s = compute(
             "div { display: flex; flex-direction: column-reverse; flex-wrap: wrap-reverse; \
@@ -2025,7 +2292,7 @@ mod tests {
         assert!(s.flex_wrap);
         assert_eq!(s.justify_content, JustifyContent::SpaceAround);
         assert_eq!(s.align_items, AlignItems::End);
-        assert_eq!(s.gap, 6.0);
+        assert_eq!((s.row_gap, s.column_gap), (6.0, 6.0));
     }
 
     #[test]

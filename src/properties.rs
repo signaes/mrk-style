@@ -142,6 +142,12 @@ pub enum JustifyContent {
     SpaceBetween,
     /// Equal space around every item.
     SpaceAround,
+    /// Equal space between the items and the edges: the three kinds of space are the same size.
+    ///
+    /// Distinct from `SpaceAround`, which halves the edge spaces. Folding the two together made
+    /// `justify-content: space-evenly` render as `space-around`, and the difference is the whole margin
+    /// around the first and last item.
+    SpaceEvenly,
 }
 
 /// Cross-axis alignment of a flex container's items.
@@ -155,10 +161,13 @@ pub enum AlignItems {
     End,
     /// Stretched to fill the cross axis.
     Stretch,
+    /// Aligned so the items' first baselines agree.
+    ///
+    /// The one alignment a renderer cannot fake with a coordinate: it needs where the text's baseline falls
+    /// inside each item, which is why it is stated here and answered by the target that knows the font.
+    Baseline,
 }
 
-/// How an item aligns itself on its container's cross axis.
-///
 /// The interaction state of an element.
 ///
 /// The cascade needs it to match the state pseudo-classes — `:hover`,
@@ -198,6 +207,8 @@ pub enum AlignSelf {
     End,
     /// Stretched to fill the cross axis.
     Stretch,
+    /// Aligned so the item's first baseline agrees with its line's.
+    Baseline,
 }
 
 impl AlignSelf {
@@ -209,6 +220,7 @@ impl AlignSelf {
             AlignSelf::Center => AlignItems::Center,
             AlignSelf::End => AlignItems::End,
             AlignSelf::Stretch => AlignItems::Stretch,
+            AlignSelf::Baseline => AlignItems::Baseline,
         }
     }
 }

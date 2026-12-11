@@ -386,6 +386,57 @@ pub fn family_list(value: &Value) -> Vec<String> {
     }
 }
 
+/// The CSS text for a size a computed style carries.
+///
+/// A computed style could be inspected but not written back, which meant no test could state the round trip
+/// and no consumer could show a reader what the cascade decided. The unit is the medium's own: `mrk-style`
+/// never converts, so a length prints as it was resolved.
+impl std::fmt::Display for crate::properties::Dimension {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::properties::Dimension;
+        match self {
+            Dimension::Auto => f.write_str("auto"),
+            Dimension::Length(points) => write!(f, "{}px", trim(*points)),
+            Dimension::Percent(fraction) => write!(f, "{}%", trim(fraction * 100.0)),
+        }
+    }
+}
+
+/// The CSS text for one grid track.
+impl std::fmt::Display for TrackSize {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TrackSize::Auto => f.write_str("auto"),
+            TrackSize::Length(points) => write!(f, "{}px", trim(*points)),
+            TrackSize::Percentage(fraction) => write!(f, "{}%", trim(fraction * 100.0)),
+            TrackSize::Fr(fraction) => write!(f, "{}fr", trim(*fraction)),
+            TrackSize::MinMax(min, max) => write!(f, "minmax({min}, {max})"),
+        }
+    }
+}
+
+/// The CSS text for a grid line reference.
+impl std::fmt::Display for GridLine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            GridLine::Auto => f.write_str("auto"),
+            GridLine::Line(index) => write!(f, "{index}"),
+            GridLine::Span(tracks) => write!(f, "span {tracks}"),
+        }
+    }
+}
+
+/// A number without the trailing zeros a `{:?}`-style float would print: `52` rather than `52.0`, and
+/// `52.5` rather than `52.50000000000001`.
+fn trim(value: f32) -> String {
+    let rounded = (value * 1000.0).round() / 1000.0;
+    if (rounded - rounded.trunc()).abs() < f32::EPSILON {
+        format!("{}", rounded as i64)
+    } else {
+        format!("{rounded}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -486,7 +537,8 @@ mod tests {
 
     /// A context with nothing special: the tracks under test do not depend on the profile.
     fn context() -> LenCtx<'static> {
-        static PROFILE: std::sync::OnceLock<crate::profile::StyleProfile> = std::sync::OnceLock::new();
+        static PROFILE: std::sync::OnceLock<crate::profile::StyleProfile> =
+            std::sync::OnceLock::new();
         let profile = PROFILE.get_or_init(crate::profile::StyleProfile::screen_px);
         LenCtx::new(profile, 16.0, None, 0.0)
     }
@@ -495,14 +547,23 @@ mod tests {
     fn a_percentage_track_stays_a_fraction_of_the_container() {
         // Resolving it here measured it against the parent's FONT SIZE: `30%` became 4.8 at 16px, which is
         // wrong by whatever the container and the type size differ by — always, for a real grid.
-        let v = declared_value("p { grid-template-columns: 30% 70%; }", "grid-template-columns");
+        let v = declared_value(
+            "p { grid-template-columns: 30% 70%; }",
+            "grid-template-columns",
+        );
         let tracks = track_list(&v, &context());
-        assert_eq!(tracks, vec![TrackSize::Percentage(0.3), TrackSize::Percentage(0.7)]);
+        assert_eq!(
+            tracks,
+            vec![TrackSize::Percentage(0.3), TrackSize::Percentage(0.7)]
+        );
     }
 
     #[test]
     fn repeat_with_a_count_still_expands() {
-        let v = declared_value("p { grid-template-columns: repeat(3, 1fr); }", "grid-template-columns");
+        let v = declared_value(
+            "p { grid-template-columns: repeat(3, 1fr); }",
+            "grid-template-columns",
+        );
         let tracks = track_list(&v, &context());
         assert_eq!(tracks, vec![TrackSize::Fr(1.0); 3]);
     }
@@ -522,8 +583,13 @@ mod tests {
                 track: "minmax(100px, 1fr)".to_string()
             }
         );
-        assert!(error.to_string().contains("container's inline size"), "{error}");
-        assert!(track_list(&v, &context()).is_empty(), "the plain form still says nothing");
+        assert!(
+            error.to_string().contains("container's inline size"),
+            "{error}"
+        );
+        assert!(
+            track_list(&v, &context()).is_empty(),
+            "the plain form still says nothing"
+        );
     }
-
 }
