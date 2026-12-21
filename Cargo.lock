@@ -10,20 +10,18 @@ checksum = "5e122aa034172fa13a47446bbe19ca5d78d10423d29b2330904bce77b08f0c45"
 
 [[package]]
 name = "mrk"
-version = "0.10.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a72ee128076da905f89e1c2ef568f09ac9c4dadac5e2029a97c3be1890f83331"
-
-[[package]]
-name = "mrk"
 version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03d3279c97881566e64f1e4988808cb5dc3f2fc59ff1f10bd6038827e537eee0"
 
 [[package]]
 name = "mrk-css"
-version = "0.2.0"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18d4d31f899ed426e11c16ae5b2710e8e20c5723c1cdff6fc7cda1e61faaee46"
 dependencies = [
  "color-gamut",
- "mrk 0.10.0",
+ "mrk",
  "tokens-color",
  "tokens-length",
 ]
@@ -32,7 +30,7 @@ dependencies = [
 name = "mrk-style"
 version = "0.1.0"
 dependencies = [
- "mrk 0.11.1",
+ "mrk",
  "mrk-css",
 ]
 

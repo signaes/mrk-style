@@ -20,5 +20,5 @@ exclude = [
 resolver = "3"
 
 [dependencies]
-mrk = { path = "../mrk", version = "0.11" }
-mrk-css = { path = "../mrk-css", version = "0.2.0" }
+mrk = "0.11.1"
+mrk-css = "0.2.1"
