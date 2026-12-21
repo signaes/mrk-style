@@ -9,6 +9,12 @@ license = "MIT"
 repository = "https://github.com/signaes/mrk-style"
 keywords = ["css", "markup", "selector", "cascade", "style"]
 categories = ["template-engine"]
+exclude = [
+    ".githooks",
+    "AGENTS.md",
+    "principles.lock",
+    "trailchart",
+]
 
 [workspace]
 resolver = "3"
