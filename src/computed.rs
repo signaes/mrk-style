@@ -773,7 +773,13 @@ pub fn apply_declaration(
         "padding-left" => set(&mut style.padding.left, lp(value)),
         "border" => apply_border(style, value, None, &lctx),
         "border-top" | "border-right" | "border-bottom" | "border-left" => {
-            let edge = name.strip_prefix("border-").unwrap();
+            let edge = match name {
+                "border-top" => "top",
+                "border-right" => "right",
+                "border-bottom" => "bottom",
+                "border-left" => "left",
+                _ => return,
+            };
             apply_border(style, value, Some(edge), &lctx);
         }
         "border-width" => {

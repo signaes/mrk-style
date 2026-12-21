@@ -57,7 +57,13 @@
 //! caller that wants the ordered declaration list instead — a printer
 //! inspecting `@page` rules, or a preprocessor walking the cascade.
 
+#![forbid(unsafe_code)]
 #![deny(missing_docs)]
+#![deny(clippy::unwrap_used)]
+#![deny(clippy::expect_used)]
+// Tests use unwrap/expect to assert fixture invariants; production code is
+// linted without overrides.
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 mod cascade;
 mod color;

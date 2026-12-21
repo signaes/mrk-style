@@ -1,0 +1,6 @@
+# Written by `principles init` and `principles patch --write`. Do not edit by hand.
+version = 1
+
+[sets]
+general = "dc9f24da971078cd"
+rust = "5207918a85ab63ba"

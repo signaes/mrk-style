@@ -44,9 +44,9 @@ pub fn specificity(sel: &Selector) -> Specificity {
 pub fn attr<'a>(el: &'a Element, key: &str) -> Option<&'a str> {
     el.attributes
         .iter()
-        .find(|a| a.key.eq_ignore_ascii_case(key))
+        .find(|a| a.key.as_str().eq_ignore_ascii_case(key))
         .and_then(|a| match &a.attr {
-            AttributeType::KeyValue(_, v) => Some(v.as_ref()),
+            AttributeType::KeyValue(v) => Some(v.as_ref()),
             AttributeType::Bool => None,
         })
 }
@@ -136,7 +136,7 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
 
     match sel {
         Selector::Universal => true,
-        Selector::Type(name) => el.name.eq_ignore_ascii_case(name),
+        Selector::Type(name) => el.name.as_str().eq_ignore_ascii_case(name),
         Selector::Class(c) => has_class(el, c),
         Selector::Id(id) => attr(el, "id") == Some(id.as_ref()),
         Selector::AttributeBare(name) => {
@@ -144,7 +144,7 @@ pub fn selector_matches(sel: &Selector, el: &Element, ctx: &ElemCtx) -> bool {
                 || el
                     .attributes
                     .iter()
-                    .any(|a| a.key.eq_ignore_ascii_case(name))
+                    .any(|a| a.key.as_str().eq_ignore_ascii_case(name))
         }
         Selector::Attribute {
             name, op, value, ..

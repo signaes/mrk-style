@@ -220,21 +220,21 @@ fn track_size_text(text: &str, lctx: &LenCtx) -> Option<TrackSize> {
 /// A length value for a numeric token and its unit suffix.
 fn length_value(value: f32, unit: &str) -> Option<Value> {
     let length = match unit {
-        "px" => Length::px(value),
-        "pt" => Length::pt(value),
-        "pc" => Length::pc(value),
-        "in" => Length::inches(value),
-        "cm" => Length::cm(value),
-        "mm" => Length::mm(value),
-        "q" => Length::q(value),
-        "em" => Length::em(value),
-        "rem" => Length::rem(value),
-        "ex" => Length::ex(value),
-        "ch" => Length::ch(value),
-        "vw" => Length::vw(value),
-        "vh" => Length::vh(value),
-        "vmin" => Length::vmin(value),
-        "vmax" => Length::vmax(value),
+        "px" => Length::px(value).ok()?,
+        "pt" => Length::pt(value).ok()?,
+        "pc" => Length::pc(value).ok()?,
+        "in" => Length::inches(value).ok()?,
+        "cm" => Length::cm(value).ok()?,
+        "mm" => Length::mm(value).ok()?,
+        "q" => Length::q(value).ok()?,
+        "em" => Length::em(value).ok()?,
+        "rem" => Length::rem(value).ok()?,
+        "ex" => Length::ex(value).ok()?,
+        "ch" => Length::ch(value).ok()?,
+        "vw" => Length::vw(value).ok()?,
+        "vh" => Length::vh(value).ok()?,
+        "vmin" => Length::vmin(value).ok()?,
+        "vmax" => Length::vmax(value).ok()?,
         _ => return None,
     };
     Some(Value::Length(length))
@@ -458,6 +458,28 @@ mod tests {
         }
 
         panic!("property {property} not found in {css}");
+    }
+
+    #[test]
+    fn length_value_accepts_supported_units_and_rejects_bad_input() {
+        for suffix in [
+            "px", "pt", "pc", "in", "cm", "mm", "q", "em", "rem", "ex", "ch", "vw", "vh", "vmin",
+            "vmax",
+        ] {
+            let Some(Value::Length(length)) = length_value(2.5, suffix) else {
+                panic!("{suffix} should construct a length");
+            };
+            assert_eq!(length.value(), 2.5, "{suffix}");
+            assert_eq!(length.unit().suffix(), suffix, "{suffix}");
+        }
+
+        for suffix in ["", "%", "fr", "cap", "bogus"] {
+            assert!(length_value(1.0, suffix).is_none(), "{suffix}");
+        }
+
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(length_value(value, "px").is_none(), "{value}");
+        }
     }
 
     #[test]

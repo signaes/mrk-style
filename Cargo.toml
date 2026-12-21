@@ -7,10 +7,12 @@ description = "CSS selector matching, specificity, and the cascade for mrk marku
 authors = ["Thiago Oliveira <thiago@signaes.com>"]
 license = "MIT"
 repository = "https://github.com/signaes/mrk-style"
-homepage = "https://github.com/signaes/mrk-style"
 keywords = ["css", "markup", "selector", "cascade", "style"]
 categories = ["template-engine"]
 
+[workspace]
+resolver = "3"
+
 [dependencies]
-mrk = { path = "../mrk", version = "0.10" }
-mrk-css = { path = "../mrk-css", version = "0.1.5" }
+mrk = { path = "../mrk", version = "0.11" }
+mrk-css = { path = "../mrk-css", version = "0.2.0" }
