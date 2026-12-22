@@ -1,5 +1,8 @@
 # mrk-style
 
+[![crates.io](https://img.shields.io/crates/v/mrk-style.svg)](https://crates.io/crates/mrk-style)
+[![docs.rs](https://img.shields.io/docsrs/mrk-style.svg)](https://docs.rs/mrk-style)
+
 CSS **selector matching, specificity, the cascade, and the computed
 style** for [`mrk`](https://github.com/signaes/mrk) markup — the shared
 style-resolution layer for mrk renderers.
@@ -15,6 +18,16 @@ values it starts from, and its user-agent defaults. One cascade, one
 property set, many outputs: a PDF renderer, a terminal renderer, or
 anything else folds the same computed style into its own drawing
 primitives.
+
+## Install
+
+Current release: [`0.1.2` on crates.io](https://crates.io/crates/mrk-style/0.1.2)
+([docs.rs](https://docs.rs/mrk-style/0.1.2)).
+
+```toml
+[dependencies]
+mrk-style = "0.1.2"
+```
 
 ## What it provides
 
