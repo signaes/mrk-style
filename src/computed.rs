@@ -874,7 +874,7 @@ pub fn apply_declaration(
         // `gap: <row> [<column>]` sets both; the longhands set one each. A single length sets both to it,
         // which is the one piece of the shorthand that is not obvious from the property names.
         "gap" => {
-            if let Some(lengths) = two_lengths(value) {
+            if let Some(lengths) = two_lengths(value, &lp) {
                 style.row_gap = lengths.0;
                 style.column_gap = lengths.1;
             }
@@ -1072,17 +1072,23 @@ fn set(slot: &mut f32, value: Option<f32>) {
 ///
 /// `gap: 6px` sets both; `gap: 20px 8px` sets rows then columns, the same order CSS uses for every
 /// two-value shorthand. Anything else leaves the property alone rather than guessing.
-fn two_lengths(value: &Value) -> Option<(f32, f32)> {
+fn two_lengths(value: &Value, lp: &impl Fn(&Value) -> Option<f32>) -> Option<(f32, f32)> {
+    let one = |value: &Value| match value {
+        Value::Length(_) => lp(value),
+        Value::Number(number) => Some(number.value()),
+        Value::Integer(integer) => Some(integer.value() as f32),
+        _ => None,
+    };
     match value {
         Value::List(items) => {
-            let lengths: Vec<f32> = items.iter().filter_map(number_or_length).collect();
+            let lengths: Vec<f32> = items.iter().filter_map(one).collect();
             match lengths.as_slice() {
                 [both] => Some((*both, *both)),
                 [row, column] => Some((*row, *column)),
                 _ => None,
             }
         }
-        other => number_or_length(other).map(|both| (both, both)),
+        other => one(other).map(|both| (both, both)),
     }
 }
 
@@ -2179,6 +2185,15 @@ mod tests {
             &terminal_profile(),
         );
         assert_eq!((mixed.row_gap, mixed.column_gap), (20.0, 4.0));
+    }
+
+    #[test]
+    fn gap_shorthand_resolves_lengths_in_the_profiles_units() {
+        let single = compute("div { gap: 8px; }", &page_profile());
+        assert_eq!((single.row_gap, single.column_gap), (6.0, 6.0));
+
+        let two = compute("div { gap: 8px 20px; }", &page_profile());
+        assert_eq!((two.row_gap, two.column_gap), (6.0, 15.0));
     }
 
     #[test]

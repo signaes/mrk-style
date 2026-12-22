@@ -1,6 +1,6 @@
 [package]
 name = "mrk-style"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 rust-version = "1.99.1"
 description = "CSS selector matching, specificity, and the cascade for mrk markup: the shared style-resolution layer for mrk renderers"
